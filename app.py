@@ -1718,7 +1718,7 @@ def order_settlement_edit(order_id):
                 col = float(request.form.get('collected_amount', order.shipping_fee or 0.0) or 0.0)
             except:
                 col = order.shipping_fee or 0.0
-            order.collected_amount = col if col > 0 else (order.shipping_fee or 70.0)
+            order.collected_amount = col if col >= 0 else (order.shipping_fee or 70.0)
             try:
                 order.courier_fee = float(request.form.get('courier_fee', 0.0) or 0.0)
             except:
