@@ -1464,17 +1464,29 @@ def api_scan():
         return {'error': 'No query provided'}, 400
         
     eng_query = query.translate(_ARABIC_TO_ENGLISH_DIGITS)
-    orders = Order.query.options(joinedload(Order.company), joinedload(Order.courier)).filter(or_(
+    orders_q = Order.query.options(joinedload(Order.company), joinedload(Order.courier))
+
+    # Scope scan strictly to active filters whenever requested by the Orders tab scanner (or filter params present)
+    has_filter_params = (
+        request.args.get('use_filters') == '1' or
+        any(request.args.getlist(k) for k in ('status', 'company_id', 'company', 'courier_id', 'courier', 'region', 'order_date', 'duplicates', 'refused_shipping', 'date_from', 'date_to'))
+    )
+    if has_filter_params:
+        orders_q, _ = _apply_order_filters(orders_q, request.args)
+
+    orders = orders_q.filter(or_(
         Order.tracking_number.ilike(f'%{query}%'),
         Order.tracking_number.ilike(f'%{eng_query}%'),
         Order.phone.ilike(f'%{query}%'),
         Order.phone.ilike(f'%{eng_query}%'),
         Order.client_name.ilike(f'%{query}%'),
-        Order.client_name.ilike(f'%{eng_query}%')
-    )).all()
+        Order.client_name.ilike(f'%{eng_query}%'),
+        Order.content.ilike(f'%{query}%')
+    )).order_by(Order.id.desc()).all()
     
     if not orders:
-        return {'error': 'لا يوجد أوردر مطابق'}, 404
+        err_msg = 'لا يوجد أوردر مطابق داخل الفلتر الحالي' if has_filter_params else 'لا يوجد أوردر مطابق'
+        return {'error': err_msg}, 404
         
     result = []
     for o in orders:

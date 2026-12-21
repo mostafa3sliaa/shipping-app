@@ -366,7 +366,7 @@
                 <form id="inlineScannerForm" onsubmit="handleInlineScan(event)" class="m-0 position-relative">
                     <div class="input-group input-group-lg shadow-sm">
                         <span class="input-group-text bg-warning border-warning"><i class="fa-solid fa-barcode fa-lg"></i></span>
-                        <input type="text" id="inline_tracking_number" class="form-control border-warning fw-bold text-center" placeholder="امسح الباركود، التليفون، أو الاسم..." autofocus autocomplete="off">
+                        <input type="text" id="inline_tracking_number" class="form-control border-warning fw-bold text-center" placeholder="امسح الباركود، التليفون، أو الاسم (داخل الفلتر الحالي)..." autofocus autocomplete="off">
                         <button class="btn btn-warning fw-bold px-4 border-warning" type="submit">فحص</button>
                     </div>
                     <div id="inlineScanFeedback" class="text-danger fw-bold small ms-2 mt-1 position-absolute"></div>
@@ -422,17 +422,6 @@
                     </div>
 
                     <input type="hidden" name="tab" value="orders">
-                    
-                    <!-- Search Input -->
-                    <div class="col-md-2">
-                        <div class="input-group">
-                            <button type="submit" class="btn btn-primary" title="بحث في قاعدة البيانات"><i class="fa-solid fa-search"></i></button>
-                            <input type="text" id="liveSearchInput" name="search" class="form-control border-primary" placeholder="بحث بالبوليصة، الهاتف، الاسم..." value="{{ search_query }}" oninput="liveSearch()">
-                            {% if search_query %}
-                            <a href="{{ url_for('index', tab='orders') }}" class="btn btn-outline-danger" title="إلغاء البحث"><i class="fa-solid fa-times"></i></a>
-                            {% endif %}
-                        </div>
-                    </div>
                     
                     <!-- Multi-Select Company -->
                     <div class="col-md-2">
@@ -1488,10 +1477,23 @@
         feedbackElement.innerText = '';
         
         try {
-            const response = await fetch(`/api/scan?q=${encodeURIComponent(query)}`);
+            const params = new URLSearchParams();
+            params.append('q', query);
+            params.append('use_filters', '1');
+            const filterForm = document.getElementById('ordersFilterForm');
+            if (filterForm) {
+                const fd = new FormData(filterForm);
+                for (const [k, v] of fd.entries()) {
+                    if (k !== 'tab' && k !== 'search' && v !== '') {
+                        params.append(k, v);
+                    }
+                }
+            }
+            const response = await fetch(`/api/scan?${params.toString()}`);
             const data = await response.json();
             
             if (!response.ok) {
+                feedbackElement.className = 'text-danger fw-bold small ms-2 mt-1 position-absolute';
                 feedbackElement.innerText = data.error || 'حدث خطأ أثناء البحث';
                 return;
             }
@@ -1538,6 +1540,9 @@
                 }
             });
             
+            if (typeof window.updateSelectedCount === 'function') {
+                window.updateSelectedCount();
+            }
             if (orders.length > 1) {
                 feedbackElement.className = 'text-primary fw-bold small ms-2 mt-1 position-absolute';
                 feedbackElement.innerText = `تنبيه: تم العثور على ${orders.length} أوردرات لنفس الرقم. تم نقلهم لأعلى القائمة لتختار منهم.`;

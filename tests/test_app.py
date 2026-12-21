@@ -2320,3 +2320,62 @@ def test_monthly_profit_reset_archive_dashboard_cleanup_and_deposit_date_dropdow
     assert '1 شحنة' in html3
     assert '25.00 ج.م' in html3
 
+
+
+def test_inline_scanner_respects_active_filters_and_search_input_removed(client):
+    """
+    Verify:
+    1. The old search box next to companies dropdown ('liveSearchInput') is removed from orders tab.
+    2. /api/scan with use_filters=1 respects active filters strictly:
+       - Default (no status filter): excludes 'تم التوصيل' and 'مرتجع شركة', finds only active ('مخزن') order.
+       - status='مرتجع': finds ONLY 'مرتجع' order for that phone.
+       - status='تم التوصيل': finds ONLY 'تم التوصيل' order for that phone.
+       - status='all_inclusive': finds ALL orders for that phone.
+    """
+    phone_shared = '01099887766'
+    with app.app_context():
+        comp = Company(name=f'شركة اسكان {uuid.uuid4().hex[:4]}')
+        db.session.add(comp)
+        db.session.flush()
+
+        o_wh = Order(tracking_number=f'SCN-WH-{uuid.uuid4().hex[:5]}', phone=phone_shared, status='مخزن', cod=300.0, company_id=comp.id)
+        o_ret = Order(tracking_number=f'SCN-RET-{uuid.uuid4().hex[:5]}', phone=phone_shared, status='مرتجع', cod=400.0, company_id=comp.id)
+        o_del = Order(tracking_number=f'SCN-DEL-{uuid.uuid4().hex[:5]}', phone=phone_shared, status='تم التوصيل', cod=500.0, company_id=comp.id)
+        o_rc = Order(tracking_number=f'SCN-RC-{uuid.uuid4().hex[:5]}', phone=phone_shared, status='مرتجع شركة', cod=600.0, company_id=comp.id)
+        db.session.add_all([o_wh, o_ret, o_del, o_rc])
+        db.session.commit()
+        t_wh, t_ret, t_del, t_rc = o_wh.tracking_number, o_ret.tracking_number, o_del.tracking_number, o_rc.tracking_number
+
+    # 1. Verify old search input box is removed from orders tab
+    page_html = client.get('/?tab=orders').get_data(as_text=True)
+    assert 'id="liveSearchInput"' not in page_html
+    assert 'id="inline_tracking_number"' in page_html
+
+    # 2. Default scan (use_filters=1, no status): excludes تم التوصيل and مرتجع شركة!
+    r_def = client.get(f'/api/scan?q={phone_shared}&use_filters=1')
+    assert r_def.status_code == 200
+    trks_def = {o['tracking_number'] for o in r_def.get_json()['orders']}
+    assert t_wh in trks_def
+    assert t_ret in trks_def
+    assert t_del not in trks_def
+    assert t_rc not in trks_def
+
+    # 3. Filtered on مخزن only
+    r_wh = client.get(f'/api/scan?q={phone_shared}&use_filters=1&status=مخزن')
+    assert r_wh.status_code == 200
+    assert {o['tracking_number'] for o in r_wh.get_json()['orders']} == {t_wh}
+
+    # 4. Filtered on مرتجع only
+    r_ret = client.get(f'/api/scan?q={phone_shared}&use_filters=1&status=مرتجع')
+    assert r_ret.status_code == 200
+    assert {o['tracking_number'] for o in r_ret.get_json()['orders']} == {t_ret}
+
+    # 5. Filtered on تم التوصيل only
+    r_del = client.get(f'/api/scan?q={phone_shared}&use_filters=1&status=تم التوصيل')
+    assert r_del.status_code == 200
+    assert {o['tracking_number'] for o in r_del.get_json()['orders']} == {t_del}
+
+    # 6. Filtered on all_inclusive -> returns all 4
+    r_all = client.get(f'/api/scan?q={phone_shared}&use_filters=1&status=all_inclusive')
+    assert r_all.status_code == 200
+    assert {o['tracking_number'] for o in r_all.get_json()['orders']} == {t_wh, t_ret, t_del, t_rc}
