@@ -101,19 +101,14 @@
         <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 g-3 mb-4">
             <!-- 1. Total Capital -->
             <div class="col">
-                <div class="card text-white border-0 shadow-sm h-100" style="background: linear-gradient(135deg, #1e3c72, #2a5298) !important;">
+                <div class="card text-white border-0 shadow-sm h-100" style="background: linear-gradient(135deg, #1e3c72, #2a5298) !important;" title="إجمالي رأس المال والسيولة الكاش الفعلية">
                     <div class="card-body p-3 d-flex flex-column justify-content-between">
                         <div class="d-flex justify-content-between align-items-center mb-2">
-                            <div>
-                                <h6 class="fw-bold text-white-50 mb-1" style="font-size: 0.85rem;"><i class="fa-solid fa-coins me-1"></i> إجمالي رأس المال (الشامل)</h6>
-                                <h3 class="fw-bold text-white mb-0" style="font-size: 1.45rem;">{{ "{:,.2f}".format(total_capital) }} ج.م</h3>
-                                <small class="text-white-50 d-block mt-1" style="font-size: 0.72rem;">(البضاعة + النقدية + مديونيات المناديب - الشركات - التحويلات السابقة)</small>
-                            </div>
+                            <h3 class="fw-bold text-white mb-0" style="font-size: 1.55rem;">{{ "{:,.2f}".format(total_capital) }}</h3>
                             <i class="fa-solid fa-sack-dollar fa-2x text-white opacity-25"></i>
                         </div>
-                        <div class="mt-2 pt-2 border-top border-light border-opacity-25 d-flex justify-content-between align-items-center">
-                            <span class="small text-white-50 fw-bold" style="font-size: 0.78rem;"><i class="fa-solid fa-wallet me-1 text-warning"></i> السيولة الكاش الفعلية:</span>
-                            <span class="badge bg-warning text-dark fw-bold px-2 py-1" style="font-size: 0.82rem;">{{ "{:,.2f}".format(treasury_cash + treasury_transfer) }} ج.م</span>
+                        <div class="mt-2 pt-2 border-top border-light border-opacity-25 d-flex justify-content-end align-items-center">
+                            <span class="badge bg-warning text-dark fw-bold px-2 py-1" style="font-size: 0.85rem;">{{ "{:,.2f}".format(treasury_cash + treasury_transfer) }}</span>
                         </div>
                     </div>
                 </div>
@@ -208,19 +203,14 @@
 
             <!-- 6. Net Collected Profit -->
             <div class="col">
-                <div class="card bg-dark text-white border-0 shadow-sm h-100" style="background: linear-gradient(45deg, #198754, #20c997) !important;">
+                <div class="card bg-dark text-white border-0 shadow-sm h-100" style="background: linear-gradient(45deg, #198754, #20c997) !important;" title="الأرباح المحصلة">
                     <div class="card-body d-flex justify-content-between align-items-center p-3">
-                        <div role="button" data-bs-toggle="modal" data-bs-target="#profitBreakdownModal" title="اضغط لعرض تفاصيل كل أوردر وأرباحه" style="cursor: pointer;">
-                            <h6 class="fw-bold text-white-50 mb-1" style="font-size: 0.85rem;">
-                                <i class="fa-solid fa-chart-line me-1"></i> الأرباح (المُحصلة)
-                                <i class="fa-solid fa-circle-info ms-1" style="font-size: 0.75rem; opacity: 0.85;"></i>
-                            </h6>
-                            <h3 class="fw-bold text-white mb-0" style="font-size: 1.45rem;">{{ "{:,.2f}".format(company_profit) }} ج.م</h3>
-                            <small class="text-white-50" style="font-size: 0.7rem;"><i class="fa-solid fa-hand-pointer me-1"></i>الدورة الحالية: {{ profit_orders_count }} شحنة (اضغط للأرشيف)</small>
+                        <div role="button" data-bs-toggle="modal" data-bs-target="#profitBreakdownModal" title="اضغط لعرض أرشيف الأرباح" style="cursor: pointer;">
+                            <h3 class="fw-bold text-white mb-0" style="font-size: 1.55rem;">{{ "{:,.2f}".format(company_profit) }}</h3>
                         </div>
                         <div class="text-end">
-                            <button type="button" class="btn btn-sm btn-outline-light fw-bold shadow-sm" style="font-size: 0.75rem; padding: 3px 8px;" data-bs-toggle="modal" data-bs-target="#resetProfitModal" title="تصفير أرباح الدورة">
-                                <i class="fa-solid fa-rotate-left me-1"></i> تصفير
+                            <button type="button" class="btn btn-sm btn-outline-light fw-bold shadow-sm" style="font-size: 0.8rem; padding: 4px 8px;" data-bs-toggle="modal" data-bs-target="#resetProfitModal" title="تصفير أرباح الدورة">
+                                <i class="fa-solid fa-rotate-left"></i>
                             </button>
                         </div>
                     </div>
