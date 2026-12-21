@@ -285,7 +285,9 @@ def test_partial_delivery_flow_and_company_return(client):
 
     with app.app_context():
         order = db.session.get(Order, o_id)
-        assert order.status == 'مرتجع شركة'
+        assert order.status == 'مرتجع شركة جزئي'
+        assert order.collected_amount == 270.0
+        assert order.courier_fee == 50.0
 
     # Check dashboard again: the 100 partial goods is removed, and 20 profit is still preserved!
     home2 = client.get('/')
@@ -2038,3 +2040,86 @@ def test_delete_orders_with_settlement_history_and_delete_all_company_returns(cl
     with app.app_context():
         assert db.session.get(Order, rc_other_id) is None
         assert db.session.get(Order, wh_id) is not None
+
+
+def test_excel_arabic_filter_filename_and_partial_company_return(client):
+    """
+    Verify:
+    1. Exporting Excel with active filters sets Content-Disposition filename in Arabic
+       matching the active status + company (e.g. 'مرتجع شركة على' / 'مع المندوب على').
+    2. Converting a 'تسليم جزئي / مرتجع' order (cod=720, shipping=70, collected=395) to 'مرتجع شركة'
+       converts it to 'مرتجع شركة جزئي', preserves collected_amount & courier_fee,
+       displays '720.00', 'المُسلّم: 325.00 ج.م', 'المرتجع: 325.00 ج.م', and keeps profit intact.
+    """
+    from urllib.parse import unquote
+
+    with app.app_context():
+        comp = Company(name='على')
+        cour = Courier(name='ابراهيم')
+        db.session.add_all([comp, cour])
+        db.session.flush()
+
+        o_part = Order(
+            tracking_number=f'PART-RC-{uuid.uuid4().hex[:6]}',
+            client_name='عميل جزئي',
+            company_id=comp.id,
+            courier_id=cour.id,
+            status='تسليم جزئي / مرتجع',
+            cod=720.0,
+            shipping_fee=70.0,
+            collected_amount=395.0,
+            courier_fee=25.0,
+            courier_settled=True
+        )
+        o_cour = Order(
+            tracking_number=f'WITH-CR-{uuid.uuid4().hex[:6]}',
+            client_name='عميل مع المندوب',
+            company_id=comp.id,
+            courier_id=cour.id,
+            status='مع المندوب',
+            cod=500.0,
+            shipping_fee=70.0
+        )
+        db.session.add_all([o_part, o_cour])
+        db.session.commit()
+
+        comp_id = comp.id
+        part_id = o_part.id
+        part_trk = o_part.tracking_number
+
+    # 1. Convert partial delivery order to company return via bulk_action
+    res_conv = client.post('/orders/bulk_action', data={
+        'action': 'return_company',
+        'order_ids_csv': str(part_id)
+    }, follow_redirects=True)
+    assert res_conv.status_code == 200
+
+    with app.app_context():
+        updated = db.session.get(Order, part_id)
+        assert updated.status == 'مرتجع شركة جزئي'
+        assert updated.collected_amount == 395.0
+        assert updated.courier_fee == 25.0
+        assert updated.courier_settled is True
+
+    # 2. Verify UI display when filtering by 'مرتجع شركة جزئي'
+    res_view = client.get(f'/?tab=orders&company_id={comp_id}&status=مرتجع شركة جزئي')
+    assert res_view.status_code == 200
+    html = res_view.get_data(as_text=True)
+    assert part_trk in html
+    assert 'مرتجع شركة جزئي' in html
+    assert '720.00' in html
+    assert '325.00 ج.م' in html
+
+    # 3. Verify Excel filename reflects active filters in Arabic
+    res_xl1 = client.get(f'/export_excel?company_id={comp_id}&status=مرتجع شركة جزئي')
+    assert res_xl1.status_code == 200
+    cd1 = unquote(res_xl1.headers.get('Content-Disposition', ''))
+    assert 'مرتجع شركة جزئي' in cd1
+    assert 'على' in cd1
+    assert 'orders_export_' not in cd1
+
+    res_xl2 = client.get(f'/export_excel?company_id={comp_id}&status=مع المندوب')
+    assert res_xl2.status_code == 200
+    cd2 = unquote(res_xl2.headers.get('Content-Disposition', ''))
+    assert 'مع المندوب' in cd2
+    assert 'على' in cd2

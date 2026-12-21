@@ -326,7 +326,7 @@ def get_company_profit_data():
     ).filter(
         Order.courier_settled == True,
         or_(
-            Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع']),
+            Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']),
             and_(Order.status.in_(['مرتجع', 'مرتجع شركة']), Order.collected_amount > 0)
         )
     ).order_by(Order.id.desc()).all()
@@ -336,7 +336,7 @@ def get_company_profit_data():
     for o in settled_orders:
         ship = o.shipping_fee or 0.0
         fee = o.courier_fee or 0.0
-        if o.status in ['تم التوصيل', 'تسليم جزئي / مرتجع']:
+        if o.status in ['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
             profit = ship - fee
         else:
             coll = o.collected_amount or ship
@@ -541,7 +541,7 @@ def _apply_order_filters(query, args_source):
                 query = query.filter(or_(*st_conds))
     else:
         if not search_query:
-            query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'تم التوصيل']), Order.status.is_(None)))
+            query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'تم التوصيل']), Order.status.is_(None)))
 
     return query, duplicate_phones
 
@@ -604,7 +604,7 @@ def index():
             status_dict[st] = cnt
             total_orders += cnt
             
-            if st not in ['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة']:
+            if st not in ['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة', 'مرتجع شركة جزئي']:
                 full_goods += (cod_s - ship_s)
             if st == 'تسليم جزئي / مرتجع':
                 partial_goods += (cod_s - coll_s)
@@ -615,7 +615,7 @@ def index():
         new_in_warehouse = status_dict.get('مخزن', 0)
         postponed = status_dict.get('مؤجل', 0)
         returned = status_dict.get('مرتجع', 0)
-        returned_company = status_dict.get('مرتجع شركة', 0)
+        returned_company = status_dict.get('مرتجع شركة', 0) + status_dict.get('مرتجع شركة جزئي', 0)
         with_courier = status_dict.get('مع المندوب', 0)
         
         treasury_sums = db.session.query(TreasuryTransaction.method, db.func.sum(TreasuryTransaction.amount)).group_by(TreasuryTransaction.method).all()
@@ -670,11 +670,11 @@ def index():
         
     # Get aggregates efficiently from DB in 1 single fast query
     cod_expr = db.case(
-        (Order.status == 'تسليم جزئي / مرتجع', db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.collected_amount, 0.0)),
+        (Order.status.in_(['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']), db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.collected_amount, 0.0)),
         else_=db.func.coalesce(Order.cod, 0.0)
     )
     net_expr = db.case(
-        (Order.status == 'تسليم جزئي / مرتجع', db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.collected_amount, 0.0)),
+        (Order.status.in_(['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']), db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.collected_amount, 0.0)),
         else_=db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.shipping_fee, 0.0)
     )
     agg = query.with_entities(
@@ -709,7 +709,7 @@ def index():
     companies = Company.query.order_by(Company.name).all()
     
     # Canonical statuses for modals and forms
-    all_statuses = ['مخزن', 'مع المندوب', 'تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع', 'مرتجع شركة', 'مؤجل']
+    all_statuses = ['مخزن', 'مع المندوب', 'تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع', 'مرتجع شركة', 'مرتجع شركة جزئي', 'مؤجل']
     statuses = all_statuses
     
     # All registered regions in DB (for datalists in modals)
@@ -735,7 +735,7 @@ def index():
                 sc_conds.append(Order.status.in_(sc_names))
             status_scope = or_(*sc_conds) if sc_conds else None
     else:
-        status_scope = or_(~Order.status.in_(['مرتجع شركة', 'تم التوصيل']), Order.status.is_(None))
+        status_scope = or_(~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'تم التوصيل']), Order.status.is_(None))
 
     # 1. Active Regions (omit empty regions)
     active_regions_q = db.session.query(Order.region, db.func.count(Order.id))\
@@ -775,7 +775,7 @@ def index():
     active_statuses_q = db.session.query(Order.status, db.func.count(Order.id))\
         .filter(and_(Order.status.isnot(None), Order.status != ''))\
         .group_by(Order.status).having(db.func.count(Order.id) > 0).all()
-    status_order_map = {'مخزن': 1, 'مع المندوب': 2, 'تم التوصيل': 3, 'تسليم جزئي / مرتجع': 4, 'مرتجع': 5, 'مرتجع شركة': 6, 'مؤجل': 7}
+    status_order_map = {'مخزن': 1, 'مع المندوب': 2, 'تم التوصيل': 3, 'تسليم جزئي / مرتجع': 4, 'مرتجع': 5, 'مرتجع شركة': 6, 'مرتجع شركة جزئي': 7, 'مؤجل': 8}
     filter_statuses = [
         {'name': s[0], 'count': s[1]}
         for s in sorted(active_statuses_q, key=lambda x: status_order_map.get(x[0], 99))
@@ -917,10 +917,15 @@ def export_excel():
         shipping_val = float(o.shipping_fee or 0.0)
 
         # Accurate calculation strictly matching system rules (cod_expr and net_expr):
-        if status_val == 'تسليم جزئي / مرتجع':
-            total_with_shipping = cod_val - (float(o.collected_amount) if o.collected_amount is not None else 0.0)
+        if status_val in ['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
+            collected_val = float(o.collected_amount) if o.collected_amount is not None else 0.0
+            total_with_shipping = cod_val - collected_val
             shipping = shipping_val
             total_without_shipping = total_with_shipping
+            if o.collected_amount is not None and o.collected_amount < cod_val:
+                delivered_goods = max(0.0, collected_val - shipping_val)
+                returned_goods = max(0.0, cod_val - collected_val)
+                status_display = f"{status_val} (المُسلّم: {delivered_goods:g} | المرتجع: {returned_goods:g})"
         else:
             total_with_shipping = cod_val
             shipping = shipping_val
@@ -976,8 +981,92 @@ def export_excel():
         
     output.seek(0)
     
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"orders_export_{timestamp}.xlsx"
+    # Build descriptive Arabic filename based on active filters (or exported orders)
+    name_parts = []
+    if not order_ids:
+        sel_statuses = _parse_multi_param(request.values, 'status')
+        sel_companies = _parse_multi_param(request.values, 'company_id', 'company')
+        sel_couriers = _parse_multi_param(request.values, 'courier_id', 'courier')
+        sel_regions = _parse_multi_param(request.values, 'region')
+        sel_dates = _parse_multi_param(request.values, 'order_date')
+        req_refused = (request.values.get('refused_shipping') or '').strip()
+        req_dup = (request.values.get('duplicates') or '').strip()
+        req_search = (request.values.get('search') or '').strip()
+
+        status_label_map = {
+            'all_returns': 'كل المرتجعات',
+            'all_inclusive': 'كل الحالات',
+            'none': 'بدون حالة',
+            'refused_shipping': 'رفض الشحن'
+        }
+        if sel_statuses:
+            st_labels = [status_label_map.get(s, s).replace('/', '-') for s in sel_statuses]
+            name_parts.append(' و '.join(st_labels))
+        if req_refused == '1' and 'رفض الشحن' not in name_parts:
+            name_parts.append('رفض الشحن')
+        if req_dup == '1':
+            name_parts.append('مكرر')
+
+        if sel_companies:
+            comp_labels = []
+            comp_ids = [int(c) for c in sel_companies if str(c).isdigit()]
+            comp_map = {c.id: c.name for c in Company.query.filter(Company.id.in_(comp_ids)).all()} if comp_ids else {}
+            for c in sel_companies:
+                if c == 'none':
+                    comp_labels.append('بدون شركة')
+                elif c == 'all':
+                    comp_labels.append('كل الشركات')
+                elif str(c).isdigit():
+                    if int(c) in comp_map:
+                        comp_labels.append(comp_map[int(c)])
+                else:
+                    comp_labels.append(c)
+            if comp_labels:
+                name_parts.append(' و '.join(comp_labels))
+
+        if sel_couriers:
+            cour_labels = []
+            cour_ids = [int(c) for c in sel_couriers if str(c).isdigit()]
+            cour_map = {c.id: c.name for c in Courier.query.filter(Courier.id.in_(cour_ids)).all()} if cour_ids else {}
+            for c in sel_couriers:
+                if c == 'none':
+                    cour_labels.append('بدون مندوب')
+                elif c == 'all':
+                    cour_labels.append('كل المناديب')
+                elif str(c).isdigit():
+                    if int(c) in cour_map:
+                        cour_labels.append(cour_map[int(c)])
+                else:
+                    cour_labels.append(c)
+            if cour_labels:
+                name_parts.append(' و '.join(cour_labels))
+
+        if sel_regions:
+            reg_labels = ['بدون منطقة' if r == 'none' else ('كل المناطق' if r == 'all' else r) for r in sel_regions]
+            if reg_labels:
+                name_parts.append(' و '.join(reg_labels))
+
+        if sel_dates:
+            name_parts.append(' و '.join(sel_dates[:3]))
+
+        if not name_parts and req_search:
+            name_parts.append(f'بحث {req_search}')
+    else:
+        # Selected order_ids: infer shared status / company if consistent
+        uniq_statuses = list({o.status for o in orders if o.status})
+        uniq_companies = list({o.company.name for o in orders if o.company and o.company.name})
+        if len(uniq_statuses) == 1:
+            name_parts.append(uniq_statuses[0].replace('/', '-'))
+        if len(uniq_companies) == 1:
+            name_parts.append(uniq_companies[0])
+        if not name_parts:
+            name_parts.append('أوردرات محددة')
+
+    date_tag = datetime.now().strftime("%Y-%m-%d")
+    base_name = ' '.join(name_parts).strip() if name_parts else 'الأوردرات'
+    base_name = re.sub(r'[\\/:*?"<>|\r\n]+', ' ', base_name)
+    base_name = re.sub(r'\s+', ' ', base_name).strip()[:100]
+    filename = f"{base_name} {date_tag}.xlsx"
     
     return send_file(
         output,
@@ -1334,13 +1423,20 @@ def scan():
                 db.session.commit()
                 flash('تم تحديد المنطقة بنجاح.', 'success')
             elif action == 'return_company':
-                if order.status == 'تم التوصيل' and order.courier_settled:
-                    reverse_order_treasury_collection(order, reason='تحويل لمرتجع شركة عبر الباركود')
-                order.status = 'مرتجع شركة'
-                order.courier_settled = True
-                order.courier_id = None
-                db.session.commit()
-                flash(f'تم تحويل الأوردر {tracking_number} لمرتجع شركة', 'dark')
+                if order.status in ['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
+                    order.status = 'مرتجع شركة جزئي'
+                    order.courier_settled = True
+                    order.courier_id = None
+                    db.session.commit()
+                    flash(f'تم تحويل الأوردر {tracking_number} لمرتجع شركة جزئي مع حفظ تفاصيل التسليم الجزئي', 'dark')
+                else:
+                    if order.status == 'تم التوصيل' and order.courier_settled:
+                        reverse_order_treasury_collection(order, reason='تحويل لمرتجع شركة عبر الباركود')
+                    order.status = 'مرتجع شركة'
+                    order.courier_settled = True
+                    order.courier_id = None
+                    db.session.commit()
+                    flash(f'تم تحويل الأوردر {tracking_number} لمرتجع شركة', 'dark')
             elif action == 'return':
                 if not order.courier_settled:
                     order.collected_amount = None
@@ -1508,16 +1604,24 @@ def bulk_action():
             order.courier_id = None
         updated_details.append('الحالة: مخزن')
     elif action == 'return_company':
+        has_partial_converted = False
         for order in orders_to_update:
-            if order.status == 'تم التوصيل' and order.courier_settled:
-                reverse_order_treasury_collection(order, reason='تحويل لمرتجع شركة')
+            if order.status in ['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
+                # Preserve collected_amount & courier_fee and mark as partial company return
+                order.status = 'مرتجع شركة جزئي'
+                order.courier_settled = True
+                order.courier_id = None
+                has_partial_converted = True
             else:
-                order.collected_amount = None
-                order.courier_fee = None
-            order.status = 'مرتجع شركة'
-            order.courier_settled = True
-            order.courier_id = None
-        updated_details.append('الحالة: مرتجع شركة')
+                if order.status == 'تم التوصيل' and order.courier_settled:
+                    reverse_order_treasury_collection(order, reason='تحويل لمرتجع شركة')
+                else:
+                    order.collected_amount = None
+                    order.courier_fee = None
+                order.status = 'مرتجع شركة'
+                order.courier_settled = True
+                order.courier_id = None
+        updated_details.append('الحالة: مرتجع شركة جزئي' if (has_partial_converted and len(orders_to_update) == 1) else 'الحالة: مرتجع شركة')
     elif action == 'delivered':
         for order in orders_to_update:
             order.status = 'تم التوصيل'
@@ -1659,8 +1763,10 @@ def edit_order(order_id):
             elif new_status == 'مرتجع':
                 order.courier_settled = True
 
-    elif new_status == 'مرتجع شركة':
-        if old_settled and old_net > 0 and old_status == 'تم التوصيل':
+    elif new_status in ['مرتجع شركة', 'مرتجع شركة جزئي']:
+        if old_status == 'تسليم جزئي / مرتجع' and order.collected_amount is not None and order.cod and 0 < order.collected_amount < order.cod:
+            order.status = 'مرتجع شركة جزئي'
+        elif old_settled and old_net > 0 and old_status == 'تم التوصيل':
             reverse_order_treasury_collection(order, reason='تحويل لمرتجع شركة', amount=old_net)
         order.courier_settled = True
     
@@ -1879,7 +1985,7 @@ def company_accounting():
             orders = Order.query.options(joinedload(Order.courier)).filter(
                 Order.company_id == selected_company.id,
                 Order.company_settled == False,
-                Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع بشحن', 'مرتجع شركة'])
+                Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع بشحن', 'مرتجع شركة', 'مرتجع شركة جزئي'])
             ).all()
             
             if request.method == 'POST':
@@ -2217,7 +2323,7 @@ def courier_accounting():
             orders = Order.query.options(joinedload(Order.company)).filter(
                 Order.courier_id == selected_courier.id,
                 Order.courier_settled == False,
-                ~Order.status.in_(['مرتجع شركة', 'مخزن'])
+                ~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'مخزن'])
             ).all()
             
             if request.method == 'POST':

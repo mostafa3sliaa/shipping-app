@@ -782,7 +782,7 @@
                                     </td>
                                     <td class="px-1 fw-bold text-success text-nowrap" style="width: 1%; white-space: nowrap;">
                                         <div>{{ "{:,.2f}".format(order.cod) }}</div>
-                                        {% if order.status == 'تسليم جزئي / مرتجع' and order.collected_amount is not none and order.collected_amount < order.cod %}
+                                        {% if order.status in ['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي'] and order.collected_amount is not none and order.collected_amount < order.cod %}
                                         <div class="mt-1 p-1 rounded bg-light border shadow-sm" style="font-size: 0.66rem; line-height: 1.2; text-align: start;">
                                             <div class="text-success fw-bold" title="قيمة البضاعة المباعة والمسلمة للعميل (المحصل - الشحن)">
                                                 <i class="fa-solid fa-check-circle me-1"></i>المُسلّم: <span>{{ "{:,.2f}".format(order.collected_amount - (order.shipping_fee or 0.0)) }} ج.م</span>
@@ -818,6 +818,8 @@
                                             {% elif order.collected_amount is not none and order.collected_amount == 0 and (order.cod or 0) > 0 and (order.shipping_fee or 0) > 0 %}
                                             <small class="text-danger d-block fw-bold mt-1" style="font-size: 0.66rem;" title="رفض الشحن (بتحصيل شحن: 0)"><i class="fa-solid fa-ban me-1"></i>بتحصيل شحن: 0</small>
                                             {% endif %}
+                                        {% elif order.status == 'مرتجع شركة جزئي' %}
+                                            <span class="badge bg-dark border border-warning text-warning"><i class="fa-solid fa-box-tissue me-1"></i> مرتجع شركة جزئي</span>
                                         {% elif order.status == 'مرتجع شركة' %}
                                             <span class="badge bg-dark">مرتجع شركة</span>
                                             {% if order.collected_amount is not none and order.collected_amount > 0 and (order.cod is none or order.collected_amount < order.cod) %}
@@ -2340,8 +2342,8 @@
                                 <td>
                                     {% if o.status == 'تم التوصيل' %}
                                         <span class="badge bg-success">تم التوصيل</span>
-                                    {% elif o.status == 'تسليم جزئي / مرتجع' %}
-                                        <span class="badge bg-warning text-dark">تسليم جزئي</span>
+                                    {% elif o.status in ['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي'] %}
+                                        <span class="badge bg-warning text-dark">{{ o.status }}</span>
                                     {% elif o.status in ['مرتجع', 'مرتجع شركة'] %}
                                         <span class="badge bg-info text-dark">مرتجع بشحن</span>
                                     {% else %}
