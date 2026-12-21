@@ -1950,13 +1950,23 @@ def test_delete_orders_with_settlement_history_and_delete_all_company_returns(cl
         rc1_id, rc2_id, wh_id, rc_other_id = o_rc1.id, o_rc2.id, o_wh.id, o_rc_other.id
         trk_rc1, trk_wh = o_rc1.tracking_number, o_wh.tracking_number
 
-    # 1. Multi-status + date filter check (ensures dropdowns remain populated and date range filters accurately)
-    res_multi = client.get(f'/?tab=orders&status=مخزن&status=مرتجع شركة&date_from=2026-10-12&date_to=2026-10-15')
+    # 1. Multi-status + existing-dates multi-select dropdown check
+    res_multi = client.get(f'/?tab=orders&status=مخزن&status=مرتجع شركة&order_date=2026-10-12&order_date=2026-10-15')
     assert res_multi.status_code == 200
     html_multi = res_multi.get_data(as_text=True)
     assert trk_rc1 in html_multi
     assert trk_wh in html_multi
     assert comp1_name in html_multi
+    assert 'name="order_date"' in html_multi
+    assert 'type="date" name="date_from"' not in html_multi
+    assert 'type="date" name="date_to"' not in html_multi
+    assert '2026-10-12' in html_multi
+    assert '2026-10-15' in html_multi
+
+    # Check Excel export respects multi-select order_date too
+    res_xl_dates = client.get('/export_excel?status=مخزن&status=مرتجع شركة&order_date=2026-10-12')
+    assert res_xl_dates.status_code == 200
+    assert 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' in res_xl_dates.content_type
 
     # 2. Single delete of order linked to CourierSettlementOrder
     res_single = client.post(f'/order/{single_id}/delete', follow_redirects=True)

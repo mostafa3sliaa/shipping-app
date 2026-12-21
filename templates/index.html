@@ -386,7 +386,7 @@
 
         <div class="card shadow-sm border-0 mb-3 bg-light">
             <div class="card-body py-3">
-                <form id="ordersFilterForm" action="{{ url_for('index') }}" method="GET" class="row g-2 align-items-center">
+                <form id="ordersFilterForm" action="{{ url_for('index') }}" method="GET" class="row g-2 align-items-center" data-turbo="false">
                     <!-- Hidden compatibility selects for automated tests -->
                     <div style="display:none;">
                         <select name="company_id" disabled>
@@ -421,8 +421,8 @@
                     
                     <!-- Multi-Select Company -->
                     <div class="col-md-2">
-                        <div class="dropdown w-100">
-                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="companyDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                        <div class="dropdown filter-multi-dropdown position-relative w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="companyDropdownBtn" onclick="toggleFilterDropdown(this, event)" style="font-size: 0.85rem; height: 38px;">
                                 <span id="companyDropdownText" class="text-truncate">
                                     {% if selected_companies %}
                                         الشركات ({{ selected_companies|length }})
@@ -431,7 +431,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر الشركات</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('company_id')">مسح</a>
@@ -455,8 +455,8 @@
 
                     <!-- Multi-Select Courier -->
                     <div class="col-md-2">
-                        <div class="dropdown w-100">
-                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="courierDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                        <div class="dropdown filter-multi-dropdown position-relative w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="courierDropdownBtn" onclick="toggleFilterDropdown(this, event)" style="font-size: 0.85rem; height: 38px;">
                                 <span id="courierDropdownText" class="text-truncate">
                                     {% if selected_couriers %}
                                         المناديب ({{ selected_couriers|length }})
@@ -465,7 +465,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر المناديب</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('courier_id')">مسح</a>
@@ -489,8 +489,8 @@
 
                     <!-- Multi-Select Region -->
                     <div class="col-md-2">
-                        <div class="dropdown w-100">
-                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="regionDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                        <div class="dropdown filter-multi-dropdown position-relative w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="regionDropdownBtn" onclick="toggleFilterDropdown(this, event)" style="font-size: 0.85rem; height: 38px;">
                                 <span id="regionDropdownText" class="text-truncate">
                                     {% if selected_regions %}
                                         المناطق ({{ selected_regions|length }})
@@ -499,7 +499,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر المناطق</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('region')">مسح</a>
@@ -523,8 +523,8 @@
                     
                     <!-- Multi-Select Status -->
                     <div class="col-md-2">
-                        <div class="dropdown w-100">
-                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="statusDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                        <div class="dropdown filter-multi-dropdown position-relative w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="statusDropdownBtn" onclick="toggleFilterDropdown(this, event)" style="font-size: 0.85rem; height: 38px;">
                                 <span id="statusDropdownText" class="text-truncate">
                                     {% if selected_statuses %}
                                         الحالات ({{ selected_statuses|length }})
@@ -533,7 +533,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 230px; max-height: 280px; overflow-y: auto;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 230px; max-height: 280px; overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر الحالات (مخزن، مرتجع...)</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('status')">مسح</a>
@@ -563,13 +563,35 @@
                         </div>
                     </div>
 
-                    <!-- Date Filter -->
-                    <div class="col-md-auto d-flex align-items-center">
-                        <div class="input-group input-group-sm">
-                            <span class="input-group-text bg-white border-primary text-primary fw-bold" style="font-size: 0.72rem;">من</span>
-                            <input type="date" name="date_from" class="form-control border-primary" style="font-size: 0.75rem; width: 115px;" value="{{ filter_date_from }}" title="من تاريخ">
-                            <span class="input-group-text bg-white border-primary text-primary fw-bold" style="font-size: 0.72rem;">إلى</span>
-                            <input type="date" name="date_to" class="form-control border-primary" style="font-size: 0.75rem; width: 115px;" value="{{ filter_date_to }}" title="إلى تاريخ">
+                    <!-- Multi-Select Existing Dates Dropdown -->
+                    <div class="col-md-2">
+                        <div class="dropdown filter-multi-dropdown position-relative w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="dateDropdownBtn" onclick="toggleFilterDropdown(this, event)" style="font-size: 0.85rem; height: 38px;">
+                                <span id="dateDropdownText" class="text-truncate">
+                                    {% if selected_dates %}
+                                        التواريخ ({{ selected_dates|length }})
+                                    {% else %}
+                                        -- كل التواريخ --
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 210px; max-height: 280px; overflow-y: auto; z-index: 1055;">
+                                <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
+                                    <span class="small fw-bold text-muted">اختر التواريخ</span>
+                                    <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('order_date')">مسح</a>
+                                </div>
+                                {% for d in filter_dates %}
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="order_date" value="{{ d.date }}" id="dt_{{ loop.index }}" {% if d.date in selected_dates %}checked{% endif %} onchange="updateFilterDropdownText('order_date')">
+                                    <label class="form-check-label small user-select-none" for="dt_{{ loop.index }}">{{ d.date }} ({{ d.count }})</label>
+                                </div>
+                                {% else %}
+                                <div class="text-muted small text-center py-2">لا توجد تواريخ</div>
+                                {% endfor %}
+                                <div class="pt-2 border-top mt-1">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -589,8 +611,8 @@
                     <div class="col d-flex gap-2 justify-content-end align-items-center">
                         <button type="submit" class="btn btn-primary fw-bold" style="font-size: 0.85rem;" title="تطبيق كل الفلاتر المختارة"><i class="fa-solid fa-filter me-1"></i> تطبيق</button>
                         <button type="button" onclick="exportOrdersExcel()" class="btn btn-outline-success fw-bold text-nowrap" style="font-size: 0.85rem;" title="تحميل الإكسيل للنتائج الحالية"><i class="fa-solid fa-file-excel me-1"></i> استخراج إكسيل</button>
-                        {% if search_query or selected_companies or selected_statuses or selected_couriers or selected_regions or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or filter_date_to %}
-                        <a href="{{ url_for('index', tab='orders') }}" class="btn btn-outline-danger fw-bold flex-shrink-0" title="إلغاء كل الفلاتر"><i class="fa-solid fa-times"></i></a>
+                        {% if search_query or selected_companies or selected_statuses or selected_couriers or selected_regions or selected_dates or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or filter_date_to %}
+                        <a href="{{ url_for('index', tab='orders') }}" data-turbo="false" class="btn btn-outline-danger fw-bold flex-shrink-0" title="إلغاء كل الفلاتر"><i class="fa-solid fa-times"></i></a>
                         {% endif %}
                     </div>
                 </form>
@@ -605,6 +627,7 @@
             {% for cour_v in selected_couriers %}<input type="hidden" name="courier_id" value="{{ cour_v }}">{% endfor %}
             {% for reg_v in selected_regions %}<input type="hidden" name="region" value="{{ reg_v }}">{% endfor %}
             {% for st_v in selected_statuses %}<input type="hidden" name="status" value="{{ st_v }}">{% endfor %}
+            {% for dt_v in selected_dates %}<input type="hidden" name="order_date" value="{{ dt_v }}">{% endfor %}
             {% if filter_duplicates == '1' %}<input type="hidden" name="duplicates" value="1">{% endif %}
             {% if filter_refused_shipping == '1' %}<input type="hidden" name="refused_shipping" value="1">{% endif %}
             {% if filter_date_from %}<input type="hidden" name="date_from" value="{{ filter_date_from }}">{% endif %}
@@ -679,7 +702,7 @@
                         <i class="fa-solid fa-trash me-1"></i> مسح نهائي
                     </button>
 
-                    {% if filtered_orders_count > 0 and (selected_statuses or selected_companies or selected_couriers or selected_regions or filter_refused_shipping == '1' or filter_duplicates == '1' or filter_date_from or filter_date_to) %}
+                    {% if filtered_orders_count > 0 and (selected_statuses or selected_companies or selected_couriers or selected_regions or selected_dates or filter_refused_shipping == '1' or filter_duplicates == '1' or filter_date_from or filter_date_to) %}
                     <button type="button" class="btn btn-sm btn-danger fw-bold ms-1" onclick="handleDeleteAllFiltered({{ filtered_orders_count }})" title="مسح جميع الأوردرات المطابقة للفلتر الحالي بالكامل دفعة واحدة">
                         <i class="fa-solid fa-trash-can me-1"></i> مسح كل النتائج ({{ filtered_orders_count }})
                     </button>
@@ -837,7 +860,7 @@
                     </div>
                     
                     {% if pagination and pagination.has_next %}
-                    <div id="infinite-scroll-trigger" data-next-url="{{ url_for('index', page=pagination.next_num, tab='orders', search=search_query, company_id=filter_company, status=filter_status, courier_id=filter_courier, region=filter_region, duplicates=filter_duplicates, refused_shipping=filter_refused_shipping, date_from=filter_date_from, date_to=filter_date_to, per_page=500) }}" class="text-center py-4 text-muted fw-bold">
+                    <div id="infinite-scroll-trigger" data-next-url="{{ url_for('index', page=pagination.next_num, tab='orders', search=search_query, company_id=filter_company, status=filter_status, courier_id=filter_courier, region=filter_region, order_date=filter_date, duplicates=filter_duplicates, refused_shipping=filter_refused_shipping, date_from=filter_date_from, date_to=filter_date_to, per_page=500) }}" class="text-center py-4 text-muted fw-bold">
                         <i class="fa-solid fa-spinner fa-spin me-2"></i> جاري تحميل المزيد...
                     </div>
                     {% endif %}
@@ -1779,6 +1802,38 @@
         });
     }
 
+    function toggleFilterDropdown(btn, e) {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        const wrapper = btn.closest('.filter-multi-dropdown');
+        if (!wrapper) return;
+        const menu = wrapper.querySelector('.dropdown-menu');
+        if (!menu) return;
+        const isOpen = menu.classList.contains('show');
+        document.querySelectorAll('.filter-multi-dropdown .dropdown-menu.show').forEach(m => {
+            if (m !== menu) m.classList.remove('show');
+        });
+        if (isOpen) {
+            menu.classList.remove('show');
+            btn.setAttribute('aria-expanded', 'false');
+        } else {
+            menu.classList.add('show');
+            btn.setAttribute('aria-expanded', 'true');
+        }
+    }
+    window.toggleFilterDropdown = toggleFilterDropdown;
+
+    if (!window._filterDropdownOutsideAttached) {
+        window._filterDropdownOutsideAttached = true;
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('.filter-multi-dropdown')) {
+                document.querySelectorAll('.filter-multi-dropdown .dropdown-menu.show').forEach(m => m.classList.remove('show'));
+            }
+        });
+    }
+
     function clearFilterCheckboxes(name) {
         document.querySelectorAll(`input[type="checkbox"][name="${name}"]`).forEach(cb => cb.checked = false);
         updateFilterDropdownText(name);
@@ -1791,7 +1846,8 @@
             'company_id': { el: 'companyDropdownText', default: '-- كل الشركات --', prefix: 'الشركات' },
             'courier_id': { el: 'courierDropdownText', default: '-- كل المناديب --', prefix: 'المناديب' },
             'region': { el: 'regionDropdownText', default: '-- كل المناطق --', prefix: 'المناطق' },
-            'status': { el: 'statusDropdownText', default: '-- كل الحالات --', prefix: 'الحالات' }
+            'status': { el: 'statusDropdownText', default: '-- كل الحالات --', prefix: 'الحالات' },
+            'order_date': { el: 'dateDropdownText', default: '-- كل التواريخ --', prefix: 'التواريخ' }
         };
         const conf = btnTextMap[name];
         if (!conf) return;
@@ -1825,7 +1881,7 @@
     window.exportOrdersExcel = exportOrdersExcel;
 
     // Initialize multi-select filter dropdown texts cleanly on load
-    ['company_id', 'courier_id', 'region', 'status'].forEach(name => updateFilterDropdownText(name));
+    ['company_id', 'courier_id', 'region', 'status', 'order_date'].forEach(name => updateFilterDropdownText(name));
 
     // Single Delete Order JS
     function deleteSingleOrder(orderId) {

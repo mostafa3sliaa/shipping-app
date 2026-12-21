@@ -408,6 +408,7 @@ def _apply_order_filters(query, args_source):
     selected_couriers = _parse_multi_param(args_source, 'courier_id', 'courier')
     selected_regions = _parse_multi_param(args_source, 'region')
     selected_statuses = _parse_multi_param(args_source, 'status')
+    selected_dates = _parse_multi_param(args_source, 'order_date')
     filter_duplicates = (args_source.get('duplicates') or '').strip()
     filter_refused_shipping = (args_source.get('refused_shipping') or '').strip()
     filter_date_from = (args_source.get('date_from') or '').strip()
@@ -440,6 +441,18 @@ def _apply_order_filters(query, args_source):
 
     if filter_refused_shipping == '1':
         query = query.filter(_refused_shipping_condition())
+
+    if selected_dates:
+        date_conds = []
+        for d_str in selected_dates:
+            try:
+                d_start = datetime.strptime(d_str, '%Y-%m-%d')
+                d_end = d_start.replace(hour=23, minute=59, second=59, microsecond=999999)
+                date_conds.append(and_(Order.created_at >= d_start, Order.created_at <= d_end))
+            except ValueError:
+                pass
+        if date_conds:
+            query = query.filter(or_(*date_conds))
 
     if filter_date_from:
         try:
@@ -545,6 +558,7 @@ def index():
     selected_couriers = _parse_multi_param(request.args, 'courier_id', 'courier')
     selected_regions = _parse_multi_param(request.args, 'region')
     selected_statuses = _parse_multi_param(request.args, 'status')
+    selected_dates = _parse_multi_param(request.args, 'order_date')
         
     filter_duplicates = request.args.get('duplicates', '')
     filter_refused_shipping = request.args.get('refused_shipping', '')
@@ -555,10 +569,11 @@ def index():
     filter_status = selected_statuses[0] if len(selected_statuses) == 1 else (','.join(selected_statuses) if selected_statuses else '')
     filter_courier = selected_couriers[0] if len(selected_couriers) == 1 else (','.join(selected_couriers) if selected_couriers else '')
     filter_region = selected_regions[0] if len(selected_regions) == 1 else (','.join(selected_regions) if selected_regions else '')
+    filter_date = selected_dates[0] if len(selected_dates) == 1 else (','.join(selected_dates) if selected_dates else '')
     
     req_tab = request.args.get('tab', 'dashboard')
     if (search_query or selected_companies or selected_statuses or selected_couriers or 
-        selected_regions or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or 
+        selected_regions or selected_dates or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or 
         filter_date_to or scanned_tracking):
         active_tab = 'orders'
     else:
@@ -768,6 +783,22 @@ def index():
     for sel_s in selected_statuses:
         if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping'] and not any(s['name'] == sel_s for s in filter_statuses):
             filter_statuses.append({'name': sel_s, 'count': 0})
+
+    # 5. Active Dates (existing order dates, newest first)
+    active_dates_q = db.session.query(db.func.date(Order.created_at), db.func.count(Order.id))\
+        .filter(Order.created_at.isnot(None))
+    if status_scope is not None:
+        active_dates_q = active_dates_q.filter(status_scope)
+    filter_dates = [
+        {'date': str(d[0]), 'count': d[1]}
+        for d in active_dates_q.group_by(db.func.date(Order.created_at))
+            .having(db.func.count(Order.id) > 0)
+            .order_by(db.func.date(Order.created_at).desc()).all()
+        if d[0]
+    ]
+    for sel_d in selected_dates:
+        if not any(d['date'] == sel_d for d in filter_dates):
+            filter_dates.append({'date': sel_d, 'count': 0})
     
     # Scanned order logic
     scanned_orders = []
@@ -810,6 +841,9 @@ def index():
                            selected_statuses=selected_statuses,
                            selected_couriers=selected_couriers,
                            selected_regions=selected_regions,
+                           selected_dates=selected_dates,
+                           filter_date=filter_date,
+                           filter_dates=filter_dates,
                            filter_refused_shipping=filter_refused_shipping,
                            filter_date_from=filter_date_from,
                            filter_date_to=filter_date_to,
