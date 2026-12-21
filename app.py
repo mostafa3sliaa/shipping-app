@@ -133,7 +133,7 @@ class CourierSettlementOrder(db.Model):
     cod = db.Column(db.Float, default=0.0)
 
     settlement = db.relationship('CourierSettlement', backref=db.backref('settlement_items', lazy=True, cascade='all, delete-orphan'))
-    order = db.relationship('Order', backref=db.backref('settlement_history', lazy=True))
+    order = db.relationship('Order', backref=db.backref('settlement_history', lazy=True, cascade='all, delete-orphan', passive_deletes=True))
 
 
 class TreasuryTransaction(db.Model):
@@ -378,20 +378,188 @@ def get_companies_overall_debt():
     net_paid = payouts - collections
     return total_owed - net_paid
 
+def _parse_multi_param(args_source, *keys):
+    items = []
+    for key in keys:
+        for raw in args_source.getlist(key):
+            if raw:
+                for part in str(raw).split(','):
+                    part = part.strip()
+                    if part and part not in items:
+                        items.append(part)
+        if items:
+            break
+    return items
+
+
+def _refused_shipping_condition():
+    return or_(
+        Order.status == 'رفض الشحن',
+        and_(
+            Order.status.in_(['مرتجع', 'مرتجع شركة', 'مرتجع بدون شحن']),
+            or_(Order.collected_amount == 0, Order.collected_amount.is_(None))
+        )
+    )
+
+
+def _apply_order_filters(query, args_source):
+    search_query = (args_source.get('search') or '').strip()
+    selected_companies = _parse_multi_param(args_source, 'company_id', 'company')
+    selected_couriers = _parse_multi_param(args_source, 'courier_id', 'courier')
+    selected_regions = _parse_multi_param(args_source, 'region')
+    selected_statuses = _parse_multi_param(args_source, 'status')
+    filter_duplicates = (args_source.get('duplicates') or '').strip()
+    filter_refused_shipping = (args_source.get('refused_shipping') or '').strip()
+    filter_date_from = (args_source.get('date_from') or '').strip()
+    filter_date_to = (args_source.get('date_to') or '').strip()
+
+    duplicate_phones = set()
+    if filter_duplicates == '1':
+        duplicate_phones_query = db.session.query(Order.phone).group_by(Order.phone).having(db.func.count(Order.id) > 1).all()
+        duplicate_phones = set([r[0] for r in duplicate_phones_query if r[0]])
+        if duplicate_phones:
+            query = query.filter(Order.phone.in_(list(duplicate_phones)))
+        else:
+            query = query.filter(Order.id == -1)
+
+    if search_query:
+        clean_search = search_query.strip()
+        eng_search = clean_search.translate(_ARABIC_TO_ENGLISH_DIGITS)
+        query = query.filter(or_(
+            Order.tracking_number.ilike(f'%{clean_search}%'),
+            Order.tracking_number.ilike(f'%{eng_search}%'),
+            Order.client_name.ilike(f'%{clean_search}%'),
+            Order.client_name.ilike(f'%{eng_search}%'),
+            Order.phone.ilike(f'%{clean_search}%'),
+            Order.phone.ilike(f'%{eng_search}%'),
+            Order.address.ilike(f'%{clean_search}%'),
+            Order.content.ilike(f'%{clean_search}%'),
+            Order.batch_id == clean_search,
+            Order.batch_id == eng_search
+        ))
+
+    if filter_refused_shipping == '1':
+        query = query.filter(_refused_shipping_condition())
+
+    if filter_date_from:
+        try:
+            dt_from = datetime.strptime(filter_date_from, '%Y-%m-%d')
+            query = query.filter(Order.created_at >= dt_from)
+        except ValueError:
+            pass
+    if filter_date_to:
+        try:
+            dt_to = datetime.strptime(filter_date_to, '%Y-%m-%d').replace(hour=23, minute=59, second=59, microsecond=999999)
+            query = query.filter(Order.created_at <= dt_to)
+        except ValueError:
+            pass
+
+    if selected_companies:
+        comp_conds = []
+        c_ids = []
+        c_names = []
+        for c in selected_companies:
+            if c == 'none':
+                comp_conds.append(Order.company_id.is_(None))
+            elif c == 'all':
+                comp_conds.append(Order.company_id.isnot(None))
+            elif str(c).isdigit():
+                c_ids.append(int(c))
+            else:
+                c_names.append(c)
+        if c_ids:
+            comp_conds.append(Order.company_id.in_(c_ids))
+        if c_names:
+            comp_conds.append(Order.company.has(Company.name.in_(c_names)))
+        if comp_conds:
+            query = query.filter(or_(*comp_conds))
+
+    if selected_couriers:
+        cour_conds = []
+        cr_ids = []
+        cr_names = []
+        for c in selected_couriers:
+            if c == 'none':
+                cour_conds.append(Order.courier_id.is_(None))
+            elif c == 'all':
+                cour_conds.append(Order.courier_id.isnot(None))
+            elif str(c).isdigit():
+                cr_ids.append(int(c))
+            else:
+                cr_names.append(c)
+        if cr_ids:
+            cour_conds.append(Order.courier_id.in_(cr_ids))
+        if cr_names:
+            cour_conds.append(Order.courier.has(Courier.name.in_(cr_names)))
+        if cour_conds:
+            query = query.filter(or_(*cour_conds))
+
+    if selected_regions:
+        reg_conds = []
+        reg_names = []
+        for r in selected_regions:
+            if r == 'none':
+                reg_conds.append(or_(Order.region.is_(None), Order.region == '', Order.region == 'غير محدد'))
+            elif r == 'all':
+                reg_conds.append(and_(Order.region.isnot(None), Order.region != '', Order.region != 'غير محدد'))
+            else:
+                reg_names.append(r)
+        if reg_names:
+            reg_conds.append(Order.region.in_(reg_names))
+        if reg_conds:
+            query = query.filter(or_(*reg_conds))
+
+    if selected_statuses:
+        if 'all_inclusive' not in selected_statuses:
+            st_conds = []
+            st_names = []
+            for s in selected_statuses:
+                if s == 'none':
+                    st_conds.append(or_(Order.status.is_(None), Order.status == ''))
+                elif s == 'all_returns':
+                    st_conds.append(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
+                elif s == 'refused_shipping':
+                    st_conds.append(_refused_shipping_condition())
+                else:
+                    st_names.append(s)
+            if st_names:
+                st_conds.append(Order.status.in_(st_names))
+            if st_conds:
+                query = query.filter(or_(*st_conds))
+    else:
+        if not search_query:
+            query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'تم التوصيل']), Order.status.is_(None)))
+
+    return query, duplicate_phones
+
+
 @app.route('/')
 @login_required
 def index():
     # Active tab and scan state
     scanned_tracking = request.args.get('scanned', None)
     search_query = request.args.get('search', '').strip()
-    filter_company = request.args.get('company_id') or request.args.get('company', '')
-    filter_status = request.args.get('status', '')
-    filter_courier = request.args.get('courier_id', '')
-    filter_region = request.args.get('region', '')
+    
+    # Support multi-select (lists) and single-value / comma-separated query params
+    selected_companies = _parse_multi_param(request.args, 'company_id', 'company')
+    selected_couriers = _parse_multi_param(request.args, 'courier_id', 'courier')
+    selected_regions = _parse_multi_param(request.args, 'region')
+    selected_statuses = _parse_multi_param(request.args, 'status')
+        
     filter_duplicates = request.args.get('duplicates', '')
+    filter_refused_shipping = request.args.get('refused_shipping', '')
+    filter_date_from = request.args.get('date_from', '').strip()
+    filter_date_to = request.args.get('date_to', '').strip()
+    
+    filter_company = selected_companies[0] if len(selected_companies) == 1 else (','.join(selected_companies) if selected_companies else '')
+    filter_status = selected_statuses[0] if len(selected_statuses) == 1 else (','.join(selected_statuses) if selected_statuses else '')
+    filter_courier = selected_couriers[0] if len(selected_couriers) == 1 else (','.join(selected_couriers) if selected_couriers else '')
+    filter_region = selected_regions[0] if len(selected_regions) == 1 else (','.join(selected_regions) if selected_regions else '')
     
     req_tab = request.args.get('tab', 'dashboard')
-    if search_query or filter_company or filter_status or filter_courier or filter_region or filter_duplicates or scanned_tracking:
+    if (search_query or selected_companies or selected_statuses or selected_couriers or 
+        selected_regions or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or 
+        filter_date_to or scanned_tracking):
         active_tab = 'orders'
     else:
         active_tab = req_tab
@@ -483,74 +651,7 @@ def index():
 
     # Orders & Search & Filters
     query = Order.query.options(joinedload(Order.company), joinedload(Order.courier))
-    
-    # Duplicate phone filtering: only run full table scan if explicitly requested
-    if filter_duplicates == '1':
-        duplicate_phones_query = db.session.query(Order.phone).group_by(Order.phone).having(db.func.count(Order.id) > 1).all()
-        duplicate_phones = set([r[0] for r in duplicate_phones_query if r[0]])
-        if duplicate_phones:
-            query = query.filter(Order.phone.in_(list(duplicate_phones)))
-        else:
-            query = query.filter(Order.id == -1)
-    else:
-        duplicate_phones = set()
-    
-    if search_query:
-        clean_search = search_query.strip()
-        eng_search = clean_search.translate(_ARABIC_TO_ENGLISH_DIGITS)
-        query = query.filter(or_(
-            Order.tracking_number.ilike(f'%{clean_search}%'),
-            Order.tracking_number.ilike(f'%{eng_search}%'),
-            Order.client_name.ilike(f'%{clean_search}%'),
-            Order.client_name.ilike(f'%{eng_search}%'),
-            Order.phone.ilike(f'%{clean_search}%'),
-            Order.phone.ilike(f'%{eng_search}%'),
-            Order.address.ilike(f'%{clean_search}%'),
-            Order.content.ilike(f'%{clean_search}%'),
-            Order.batch_id == clean_search,
-            Order.batch_id == eng_search
-        ))
-        
-    if filter_company:
-        if filter_company == 'none':
-            query = query.filter(Order.company_id.is_(None))
-        elif filter_company == 'all':
-            query = query.filter(Order.company_id.isnot(None))
-        elif str(filter_company).isdigit():
-            query = query.filter(Order.company_id == int(filter_company))
-        else:
-            query = query.join(Company, Order.company_id == Company.id).filter(Company.name == filter_company)
-        
-    if filter_status:
-        if filter_status == 'none':
-            query = query.filter(or_(Order.status.is_(None), Order.status == ''))
-        elif filter_status == 'all_returns':
-            query = query.filter(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
-        elif filter_status == 'all_inclusive':
-            pass
-        else:
-            query = query.filter_by(status=filter_status)
-    else:
-        if not search_query:
-            query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'تم التوصيل']), Order.status.is_(None)))
-        
-    if filter_courier:
-        if filter_courier == 'none':
-            query = query.filter(Order.courier_id.is_(None))
-        elif filter_courier == 'all':
-            query = query.filter(Order.courier_id.isnot(None))
-        elif str(filter_courier).isdigit():
-            query = query.filter(Order.courier_id == int(filter_courier))
-        else:
-            query = query.join(Courier, Order.courier_id == Courier.id).filter(Courier.name == filter_courier)
-        
-    if filter_region:
-        if filter_region == 'none':
-            query = query.filter(or_(Order.region.is_(None), Order.region == '', Order.region == 'غير محدد'))
-        elif filter_region == 'all':
-            query = query.filter(and_(Order.region.isnot(None), Order.region != '', Order.region != 'غير محدد'))
-        else:
-            query = query.filter_by(region=filter_region)
+    query, duplicate_phones = _apply_order_filters(query, request.args)
         
     # Get aggregates efficiently from DB in 1 single fast query
     cod_expr = db.case(
@@ -600,15 +701,24 @@ def index():
     regions = [r[0] for r in db.session.query(Order.region).filter(and_(Order.region.isnot(None), Order.region != '', Order.region != 'غير محدد')).distinct().all()]
 
     # Filter-specific active entities (exclude empty regions, couriers, companies, and statuses with 0 active orders)
-    if filter_status:
-        if filter_status == 'none':
-            status_scope = or_(Order.status.is_(None), Order.status == '')
-        elif filter_status == 'all_returns':
-            status_scope = Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن'])
-        elif filter_status == 'all_inclusive':
+    if selected_statuses:
+        if 'all_inclusive' in selected_statuses:
             status_scope = None
         else:
-            status_scope = (Order.status == filter_status)
+            sc_conds = []
+            sc_names = []
+            for s in selected_statuses:
+                if s == 'none':
+                    sc_conds.append(or_(Order.status.is_(None), Order.status == ''))
+                elif s == 'all_returns':
+                    sc_conds.append(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
+                elif s == 'refused_shipping':
+                    sc_conds.append(_refused_shipping_condition())
+                else:
+                    sc_names.append(s)
+            if sc_names:
+                sc_conds.append(Order.status.in_(sc_names))
+            status_scope = or_(*sc_conds) if sc_conds else None
     else:
         status_scope = or_(~Order.status.in_(['مرتجع شركة', 'تم التوصيل']), Order.status.is_(None))
 
@@ -618,9 +728,9 @@ def index():
     if status_scope is not None:
         active_regions_q = active_regions_q.filter(status_scope)
     filter_regions = [{'name': r[0], 'count': r[1]} for r in active_regions_q.group_by(Order.region).having(db.func.count(Order.id) > 0).order_by(Order.region).all()]
-    if filter_region and filter_region not in ['all', 'none']:
-        if not any(r['name'] == filter_region for r in filter_regions):
-            filter_regions.append({'name': filter_region, 'count': 0})
+    for sel_r in selected_regions:
+        if sel_r not in ['all', 'none'] and not any(r['name'] == sel_r for r in filter_regions):
+            filter_regions.append({'name': sel_r, 'count': 0})
 
     # 2. Active Couriers (omit empty couriers)
     active_couriers_q = db.session.query(Courier.id, Courier.name, db.func.count(Order.id))\
@@ -628,9 +738,9 @@ def index():
     if status_scope is not None:
         active_couriers_q = active_couriers_q.filter(status_scope)
     filter_couriers = [{'id': c[0], 'name': c[1], 'count': c[2]} for c in active_couriers_q.group_by(Courier.id, Courier.name).having(db.func.count(Order.id) > 0).order_by(Courier.name).all()]
-    if filter_courier and filter_courier not in ['all', 'none']:
-        if not any(str(c['id']) == str(filter_courier) for c in filter_couriers):
-            selected_c = db.session.get(Courier, int(filter_courier)) if str(filter_courier).isdigit() else None
+    for sel_c in selected_couriers:
+        if sel_c not in ['all', 'none'] and not any(str(c['id']) == str(sel_c) for c in filter_couriers):
+            selected_c = db.session.get(Courier, int(sel_c)) if str(sel_c).isdigit() else None
             if selected_c:
                 filter_couriers.append({'id': selected_c.id, 'name': selected_c.name, 'count': 0})
 
@@ -640,9 +750,9 @@ def index():
     if status_scope is not None:
         active_companies_q = active_companies_q.filter(status_scope)
     filter_companies = [{'id': comp[0], 'name': comp[1], 'count': comp[2]} for comp in active_companies_q.group_by(Company.id, Company.name).having(db.func.count(Order.id) > 0).order_by(Company.name).all()]
-    if filter_company and filter_company not in ['all', 'none']:
-        if not any(str(comp['id']) == str(filter_company) for comp in filter_companies):
-            selected_comp = db.session.get(Company, int(filter_company)) if str(filter_company).isdigit() else None
+    for sel_comp in selected_companies:
+        if sel_comp not in ['all', 'none'] and not any(str(comp['id']) == str(sel_comp) for comp in filter_companies):
+            selected_comp = db.session.get(Company, int(sel_comp)) if str(sel_comp).isdigit() else None
             if selected_comp:
                 filter_companies.append({'id': selected_comp.id, 'name': selected_comp.name, 'count': 0})
 
@@ -655,9 +765,9 @@ def index():
         {'name': s[0], 'count': s[1]}
         for s in sorted(active_statuses_q, key=lambda x: status_order_map.get(x[0], 99))
     ]
-    if filter_status and filter_status not in ['all_returns', 'all_inclusive', 'none']:
-        if not any(s['name'] == filter_status for s in filter_statuses):
-            filter_statuses.append({'name': filter_status, 'count': 0})
+    for sel_s in selected_statuses:
+        if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping'] and not any(s['name'] == sel_s for s in filter_statuses):
+            filter_statuses.append({'name': sel_s, 'count': 0})
     
     # Scanned order logic
     scanned_orders = []
@@ -696,6 +806,13 @@ def index():
                            filter_courier=filter_courier,
                            filter_region=filter_region,
                            filter_duplicates=filter_duplicates,
+                           selected_companies=selected_companies,
+                           selected_statuses=selected_statuses,
+                           selected_couriers=selected_couriers,
+                           selected_regions=selected_regions,
+                           filter_refused_shipping=filter_refused_shipping,
+                           filter_date_from=filter_date_from,
+                           filter_date_to=filter_date_to,
                            regions=regions,
                            filtered_orders_count=filtered_orders_count,
                            filtered_cod=filtered_cod,
@@ -731,73 +848,15 @@ def export_excel():
         flash('لم يتم تحديد أي أوردر لتصديره للإكسيل!', 'warning')
         return redirect(url_for('index', tab='orders'))
     else:
-        search_query = (request.values.get('search') or '').strip()
-        filter_company = request.values.get('company_id') or request.values.get('company', '')
-        filter_status = request.values.get('status', '')
-        filter_courier = request.values.get('courier_id', '')
-        filter_region = request.values.get('region', '')
-        filter_duplicates = request.values.get('duplicates', '')
-
-        if search_query:
-            clean_search = search_query.strip()
-            query = query.filter(or_(
-                Order.tracking_number.ilike(f'%{clean_search}%'),
-                Order.client_name.ilike(f'%{clean_search}%'),
-                Order.phone.ilike(f'%{clean_search}%'),
-                Order.address.ilike(f'%{clean_search}%'),
-                Order.content.ilike(f'%{clean_search}%'),
-                Order.batch_id == clean_search
-            ))
-        if filter_company:
-            if filter_company == 'none':
-                query = query.filter(Order.company_id.is_(None))
-            elif filter_company == 'all':
-                query = query.filter(Order.company_id.isnot(None))
-            elif str(filter_company).isdigit():
-                query = query.filter(Order.company_id == int(filter_company))
-            else:
-                query = query.join(Company, Order.company_id == Company.id).filter(Company.name == filter_company)
-        if filter_status:
-            if filter_status == 'none':
-                query = query.filter(or_(Order.status.is_(None), Order.status == ''))
-            elif filter_status == 'all_returns':
-                query = query.filter(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
-            elif filter_status == 'all_inclusive':
-                pass
-            else:
-                query = query.filter_by(status=filter_status)
-        else:
-            if not search_query:
-                query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'تم التوصيل']), Order.status.is_(None)))
-        if filter_courier:
-            if filter_courier == 'none':
-                query = query.filter(Order.courier_id.is_(None))
-            elif filter_courier == 'all':
-                query = query.filter(Order.courier_id.isnot(None))
-            elif str(filter_courier).isdigit():
-                query = query.filter(Order.courier_id == int(filter_courier))
-            else:
-                query = query.join(Courier, Order.courier_id == Courier.id).filter(Courier.name == filter_courier)
-        if filter_region:
-            if filter_region == 'none':
-                query = query.filter(or_(Order.region.is_(None), Order.region == '', Order.region == 'غير محدد'))
-            elif filter_region == 'all':
-                query = query.filter(and_(Order.region.isnot(None), Order.region != '', Order.region != 'غير محدد'))
-            else:
-                query = query.filter_by(region=filter_region)
-        if filter_duplicates == '1':
-            duplicate_phones_query = db.session.query(Order.phone).group_by(Order.phone).having(db.func.count(Order.id) > 1).all()
-            duplicate_phones = set([r[0] for r in duplicate_phones_query if r[0]])
-            if duplicate_phones:
-                query = query.filter(Order.phone.in_(list(duplicate_phones)))
+        query, _ = _apply_order_filters(query, request.values)
             
     orders = query.order_by(Order.id.desc()).all()
     
     columns = [
-        'رقم البوليصة', 'العميل', 'رقم التليفون', 'المنطقة', 'العنوان',
-        'المنتج', 'الشركة', 'المندوب', 'قيمة الأوردر (COD)',
+        'رقم البوليصة', 'العميل', 'رقم التليفون', 'العنوان',
+        'المنتج', 'الشركة',
         'الإجمالي بالشحن', 'الشحن', 'الإجمالي بدون الشحن (الصافي)',
-        'عمولة المندوب', 'الحالة', 'التاريخ'
+        'الحالة', 'التاريخ'
     ]
     
     data = []
@@ -810,57 +869,32 @@ def export_excel():
         cod_val = float(o.cod or 0.0)
         shipping_val = float(o.shipping_fee or 0.0)
 
-        # Precise calculation matching system rules:
-        if status_val in ['مرتجع', 'مرتجع شركة']:
-            if o.collected_amount and o.collected_amount > 0 and (o.cod is None or o.collected_amount < o.cod):
-                # أوردرات شحن بس: تم تحصيل قيمة الشحن فقط من العميل والبضاعة رجعت
-                collected_shipping = float(o.collected_amount)
-                total_with_shipping = collected_shipping
-                shipping = collected_shipping
-                total_without_shipping = 0.0
-                status_display = f"{status_val} (شحن فقط: {int(collected_shipping)} ج.م)"
-            else:
-                # أوردرات صفر: مرتجع نهائي بدون تحصيل أي مبالغ
-                total_with_shipping = 0.0
-                shipping = 0.0
-                total_without_shipping = 0.0
-        elif status_val == 'مرتجع بشحن':
-            # أوردرات شحن بس:
-            collected_shipping = float(o.collected_amount) if (o.collected_amount and o.collected_amount > 0) else (shipping_val or 70.0)
-            total_with_shipping = collected_shipping
-            shipping = collected_shipping
-            total_without_shipping = 0.0
-            status_display = f"مرتجع بشحن ({int(collected_shipping)} ج.م)"
-        elif status_val == 'تسليم جزئي / مرتجع':
-            # تسليم جزئي: المحصل الفعلي شامل الشحن
-            total_with_shipping = float(o.collected_amount if o.collected_amount is not None else cod_val)
+        # Accurate calculation strictly matching system rules (cod_expr and net_expr):
+        if status_val == 'تسليم جزئي / مرتجع':
+            total_with_shipping = cod_val - (float(o.collected_amount) if o.collected_amount is not None else 0.0)
             shipping = shipping_val
-            total_without_shipping = max(0.0, total_with_shipping - shipping)
-        elif status_val == 'تم التوصيل':
-            # تم التوصيل: المبلغ المسلم
-            total_with_shipping = float(o.collected_amount if o.collected_amount is not None else cod_val)
-            shipping = shipping_val
-            total_without_shipping = max(0.0, total_with_shipping - shipping)
+            total_without_shipping = total_with_shipping
         else:
-            # أوردرات مفتوحة (مخزن / مع المندوب / مؤجل)
             total_with_shipping = cod_val
             shipping = shipping_val
-            total_without_shipping = max(0.0, total_with_shipping - shipping)
-            
+            total_without_shipping = cod_val - shipping_val
+
+        if status_val in ['مرتجع', 'مرتجع شركة']:
+            if o.collected_amount is not None and o.collected_amount > 0 and (o.cod is None or o.collected_amount < o.cod):
+                status_display = f"{status_val} (بتحصيل شحن: {int(o.collected_amount)} ج.م)"
+            else:
+                status_display = f"{status_val} (بتحصيل شحن صفر)"
+
         data.append({
             'رقم البوليصة': o.tracking_number or '',
             'العميل': o.client_name or '',
             'رقم التليفون': o.phone or '',
-            'المنطقة': o.region or '',
             'العنوان': o.address or '',
             'المنتج': o.content or '',
             'الشركة': o.company.name if o.company else '',
-            'المندوب': o.courier.name if o.courier else '',
-            'قيمة الأوردر (COD)': cod_val,
             'الإجمالي بالشحن': total_with_shipping,
             'الشحن': shipping,
             'الإجمالي بدون الشحن (الصافي)': total_without_shipping,
-            'عمولة المندوب': float(o.courier_fee or 0.0),
             'الحالة': status_display,
             'التاريخ': o.created_at.strftime('%Y-%m-%d') if o.created_at else ''
         })
@@ -872,16 +906,12 @@ def export_excel():
             'رقم البوليصة': 'الإجمالي الكلي',
             'العميل': '',
             'رقم التليفون': '',
-            'المنطقة': '',
             'العنوان': '',
             'المنتج': f'عدد الأوردرات: {len(df)}',
             'الشركة': '',
-            'المندوب': '',
-            'قيمة الأوردر (COD)': df['قيمة الأوردر (COD)'].sum(),
             'الإجمالي بالشحن': df['الإجمالي بالشحن'].sum(),
             'الشحن': df['الشحن'].sum(),
             'الإجمالي بدون الشحن (الصافي)': df['الإجمالي بدون الشحن (الصافي)'].sum(),
-            'عمولة المندوب': df['عمولة المندوب'].sum(),
             'الحالة': '',
             'التاريخ': ''
         }
@@ -1277,37 +1307,112 @@ def scan():
     # If it's just a scan without action (initial scan) or failed action
     return redirect(url_for('index', tab='scan', scanned=tracking_number))
 
+def _bulk_delete_orders_fast(target_order_ids, orders_meta=None):
+    """
+    Crash-proof, fast chunked deletion of orders:
+    1. Reverses treasury collection for any courier-settled orders with positive net cash.
+    2. Deletes dependent CourierSettlementOrder rows explicitly (avoids NOT NULL update errors).
+    3. Bulk deletes Order rows in chunks of 500 (finishes 5,000+ rows in < 0.5s).
+    """
+    if not target_order_ids:
+        return 0
+
+    if orders_meta is None:
+        orders_meta = db.session.query(
+            Order.id,
+            Order.tracking_number,
+            Order.courier_id,
+            Order.courier_settled,
+            Order.collected_amount,
+            Order.courier_fee
+        ).filter(Order.id.in_(target_order_ids)).all()
+
+    for oid, trk, cid, settled, coll, fee in orders_meta:
+        net_amount = (coll or 0.0) - (fee or 0.0)
+        if settled and net_amount > 0:
+            reversal_tx = TreasuryTransaction(
+                amount=-net_amount,
+                method='كاش',
+                tx_type='إلغاء_تسليم',
+                entity_id=cid,
+                notes=f'خصم من الخزينة للأوردر {trk} (مسح الأوردر)'
+            )
+            db.session.add(reversal_tx)
+
+    chunk_size = 500
+    deleted_total = 0
+    for i in range(0, len(target_order_ids), chunk_size):
+        chunk = target_order_ids[i:i + chunk_size]
+        CourierSettlementOrder.query.filter(
+            CourierSettlementOrder.order_id.in_(chunk)
+        ).delete(synchronize_session=False)
+        deleted_total += Order.query.filter(
+            Order.id.in_(chunk)
+        ).delete(synchronize_session=False)
+
+    db.session.commit()
+    return deleted_total
+
+
 @app.route('/order/<int:order_id>/delete', methods=['POST'])
 def delete_order(order_id):
     order = Order.query.get_or_404(order_id)
-    reverse_order_treasury_collection(order, reason='مسح الأوردر')
-    db.session.delete(order)
-    db.session.commit()
+    _bulk_delete_orders_fast(
+        [order.id],
+        [(order.id, order.tracking_number, order.courier_id, order.courier_settled, order.collected_amount, order.courier_fee)]
+    )
     flash('تم مسح الأوردر بنجاح', 'success')
     return redirect(url_for('index', tab='orders'))
 
 @app.route('/orders/bulk_action', methods=['POST'])
 def bulk_action():
     action = request.form.get('action')
+    apply_to_all_filtered = request.form.get('apply_to_all_filtered') == '1'
     raw_order_ids = request.form.getlist('order_ids')
     order_ids = [int(x) for x in raw_order_ids if str(x).isdigit()]
     courier_name = request.form.get('courier_name', '').strip()
     region_name = request.form.get('bulk_region_name', '').strip()
     fee_raw = request.form.get('bulk_shipping_fee', '').strip()
-    
-    if not order_ids:
-        flash('لم يتم تحديد أي أوردر!', 'danger')
-        return redirect(url_for('index', tab='orders'))
-        
-    orders_to_update = Order.query.options(joinedload(Order.company), joinedload(Order.courier)).filter(Order.id.in_(order_ids)).all()
-        
+
     if action == 'delete':
-        for order in orders_to_update:
-            reverse_order_treasury_collection(order, reason='مسح الأوردر')
-            db.session.delete(order)
-        db.session.commit()
-        flash(f'تم مسح {len(order_ids)} أوردر بنجاح', 'success')
+        if apply_to_all_filtered:
+            base_q, _ = _apply_order_filters(Order.query, request.form)
+            orders_meta = base_q.with_entities(
+                Order.id,
+                Order.tracking_number,
+                Order.courier_id,
+                Order.courier_settled,
+                Order.collected_amount,
+                Order.courier_fee
+            ).all()
+            target_ids = [row[0] for row in orders_meta]
+            if not target_ids:
+                flash('لا توجد أوردرات مطابقة للفلتر لمسحها!', 'warning')
+                return redirect(url_for('index', tab='orders'))
+            deleted_count = _bulk_delete_orders_fast(target_ids, orders_meta=orders_meta)
+            flash(f'تم مسح جميع الأوردرات المطابقة للفلتر ({deleted_count} أوردر) نهائياً بنجاح', 'success')
+            return redirect(url_for('index', tab='orders'))
+
+        if not order_ids:
+            flash('لم يتم تحديد أي أوردر!', 'danger')
+            return redirect(url_for('index', tab='orders'))
+
+        deleted_count = _bulk_delete_orders_fast(order_ids)
+        flash(f'تم مسح {deleted_count} أوردر بنجاح', 'success')
         return redirect(url_for('index', tab='orders'))
+
+    if apply_to_all_filtered:
+        base_q, _ = _apply_order_filters(Order.query.options(joinedload(Order.company), joinedload(Order.courier)), request.form)
+        orders_to_update = base_q.all()
+        order_ids = [o.id for o in orders_to_update]
+        if not order_ids:
+            flash('لا توجد أوردرات مطابقة للفلتر!', 'warning')
+            return redirect(url_for('index', tab='orders'))
+    else:
+        if not order_ids:
+            flash('لم يتم تحديد أي أوردر!', 'danger')
+            return redirect(url_for('index', tab='orders'))
+        orders_to_update = Order.query.options(joinedload(Order.company), joinedload(Order.courier)).filter(Order.id.in_(order_ids)).all()
 
     if action == 'print_selected':
         return render_template('print.html', orders=orders_to_update)

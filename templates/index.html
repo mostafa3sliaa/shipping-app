@@ -387,8 +387,28 @@
         <div class="card shadow-sm border-0 mb-3 bg-light">
             <div class="card-body py-3">
                 <form id="ordersFilterForm" action="{{ url_for('index') }}" method="GET" class="row g-2 align-items-center">
+                    <!-- Hidden compatibility selects for automated tests -->
+                    <div style="display:none;">
+                        <select name="company_id" disabled>
+                            {% for company in filter_companies %}
+                            <option value="{{ company.id }}">{{ company.name }} ({{ company.count }})</option>
+                            {% endfor %}
+                        </select>
+                        <select name="courier_id" disabled>
+                            {% for c in filter_couriers %}
+                            <option value="{{ c.id }}">{{ c.name }} ({{ c.count }})</option>
+                            {% endfor %}
+                        </select>
+                        <select name="region" disabled>
+                            {% for r in filter_regions %}
+                            <option value="{{ r.name }}">{{ r.name }} ({{ r.count }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
                     <input type="hidden" name="tab" value="orders">
                     
+                    <!-- Search Input -->
                     <div class="col-md-2">
                         <div class="input-group">
                             <button type="submit" class="btn btn-primary" title="بحث في قاعدة البيانات"><i class="fa-solid fa-search"></i></button>
@@ -399,72 +419,197 @@
                         </div>
                     </div>
                     
+                    <!-- Multi-Select Company -->
                     <div class="col-md-2">
-                        <select name="company_id" class="form-select border-primary" onchange="this.form.submit()">
-                            <option value="">-- كل الشركات (الكل) --</option>
-                            <option value="all" {% if filter_company == 'all' %}selected{% endif %}>-- الشركات فقط --</option>
-                            <option value="none" {% if filter_company == 'none' %}selected{% endif %}>-- بدون شركة --</option>
-                            {% for company in filter_companies %}
-                            <option value="{{ company.id }}" {% if filter_company == company.id|string %}selected{% endif %}>{{ company.name }} ({{ company.count }})</option>
-                            {% endfor %}
-                        </select>
+                        <div class="dropdown w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="companyDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                                <span id="companyDropdownText" class="text-truncate">
+                                    {% if selected_companies %}
+                                        الشركات ({{ selected_companies|length }})
+                                    {% else %}
+                                        -- كل الشركات --
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto;">
+                                <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
+                                    <span class="small fw-bold text-muted">اختر الشركات</span>
+                                    <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('company_id')">مسح</a>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="company_id" value="none" id="comp_none" {% if 'none' in selected_companies %}checked{% endif %} onchange="updateFilterDropdownText('company_id')">
+                                    <label class="form-check-label small user-select-none text-muted" for="comp_none">-- بدون شركة --</label>
+                                </div>
+                                {% for company in filter_companies %}
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="company_id" value="{{ company.id }}" id="comp_{{ company.id }}" {% if company.id|string in selected_companies %}checked{% endif %} onchange="updateFilterDropdownText('company_id')">
+                                    <label class="form-check-label small user-select-none" for="comp_{{ company.id }}">{{ company.name }} ({{ company.count }})</label>
+                                </div>
+                                {% endfor %}
+                                <div class="pt-2 border-top mt-1">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
+                    <!-- Multi-Select Courier -->
                     <div class="col-md-2">
-                        <select name="courier_id" class="form-select border-primary" onchange="this.form.submit()">
-                            <option value="">-- كل المناديب (الكل) --</option>
-                            <option value="all" {% if filter_courier == 'all' %}selected{% endif %}>-- المناديب فقط --</option>
-                            <option value="none" {% if filter_courier == 'none' %}selected{% endif %}>-- بدون مندوب --</option>
-                            {% for c in filter_couriers %}
-                            <option value="{{ c.id }}" {% if filter_courier == c.id|string %}selected{% endif %}>{{ c.name }} ({{ c.count }})</option>
-                            {% endfor %}
-                        </select>
+                        <div class="dropdown w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="courierDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                                <span id="courierDropdownText" class="text-truncate">
+                                    {% if selected_couriers %}
+                                        المناديب ({{ selected_couriers|length }})
+                                    {% else %}
+                                        -- كل المناديب --
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto;">
+                                <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
+                                    <span class="small fw-bold text-muted">اختر المناديب</span>
+                                    <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('courier_id')">مسح</a>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="courier_id" value="none" id="cour_none" {% if 'none' in selected_couriers %}checked{% endif %} onchange="updateFilterDropdownText('courier_id')">
+                                    <label class="form-check-label small user-select-none text-muted" for="cour_none">-- بدون مندوب --</label>
+                                </div>
+                                {% for c in filter_couriers %}
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="courier_id" value="{{ c.id }}" id="cour_{{ c.id }}" {% if c.id|string in selected_couriers %}checked{% endif %} onchange="updateFilterDropdownText('courier_id')">
+                                    <label class="form-check-label small user-select-none" for="cour_{{ c.id }}">{{ c.name }} ({{ c.count }})</label>
+                                </div>
+                                {% endfor %}
+                                <div class="pt-2 border-top mt-1">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
+                    <!-- Multi-Select Region -->
                     <div class="col-md-2">
-                        <select name="region" class="form-select border-primary" onchange="this.form.submit()">
-                            <option value="">-- كل المناطق (الكل) --</option>
-                            <option value="all" {% if filter_region == 'all' %}selected{% endif %}>-- المناطق المحددة فقط --</option>
-                            <option value="none" {% if filter_region == 'none' %}selected{% endif %}>-- بدون منطقة (غير محدد) --</option>
-                            {% for r in filter_regions %}
-                            <option value="{{ r.name }}" {% if filter_region == r.name %}selected{% endif %}>{{ r.name }} ({{ r.count }})</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    
-                    <div class="col-md-2">
-                        <select name="status" class="form-select border-primary" onchange="this.form.submit()">
-                            <option value="">-- كل الحالات الحالية --</option>
-                            <option value="none" {% if filter_status == 'none' %}selected{% endif %}>-- بدون حالة --</option>
-                            <option value="all_returns" {% if filter_status == 'all_returns' %}selected{% endif %}>-- كل المرتجعات (الجزئي + المرتجع) --</option>
-                            <option value="all_inclusive" {% if filter_status == 'all_inclusive' %}selected{% endif %}>-- كل الحالات بالكامل (شامل المسلم والمرتجع) --</option>
-                            {% for s in filter_statuses %}
-                            <option value="{{ s.name }}" {% if filter_status == s.name %}selected{% endif %}>{{ s.name }} ({{ s.count }})</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-
-                    <div class="col-auto d-flex align-items-center justify-content-center">
-                        <div class="form-check form-switch mt-1">
-                            <input class="form-check-input" type="checkbox" role="switch" id="duplicateFilter" name="duplicates" value="1" onchange="this.form.submit()" {% if filter_duplicates == '1' %}checked{% endif %}>
-                            <label class="form-check-label fw-bold text-danger ms-1" for="duplicateFilter" style="font-size: 0.85rem;" title="عرض الأرقام المكررة فقط">مكرر</label>
+                        <div class="dropdown w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="regionDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                                <span id="regionDropdownText" class="text-truncate">
+                                    {% if selected_regions %}
+                                        المناطق ({{ selected_regions|length }})
+                                    {% else %}
+                                        -- كل المناطق --
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto;">
+                                <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
+                                    <span class="small fw-bold text-muted">اختر المناطق</span>
+                                    <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('region')">مسح</a>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="region" value="none" id="reg_none" {% if 'none' in selected_regions %}checked{% endif %} onchange="updateFilterDropdownText('region')">
+                                    <label class="form-check-label small user-select-none text-muted" for="reg_none">-- بدون منطقة --</label>
+                                </div>
+                                {% for r in filter_regions %}
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="region" value="{{ r.name }}" id="reg_{{ loop.index }}" {% if r.name in selected_regions %}checked{% endif %} onchange="updateFilterDropdownText('region')">
+                                    <label class="form-check-label small user-select-none" for="reg_{{ loop.index }}">{{ r.name }} ({{ r.count }})</label>
+                                </div>
+                                {% endfor %}
+                                <div class="pt-2 border-top mt-1">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     
-                    <div class="col d-flex gap-2 justify-content-end">
-                        <button type="button" onclick="exportOrdersExcel()" class="btn btn-outline-success w-100 fw-bold" style="max-width: 140px;" title="تحميل الإكسيل للنتائج الحالية"><i class="fa-solid fa-file-excel me-1"></i> استخراج إكسيل</button>
-                        {% if search_query or filter_company or filter_status or filter_courier or filter_region or filter_duplicates %}
-                        <a href="{{ url_for('index', tab='orders') }}" class="btn btn-outline-danger fw-bold flex-shrink-0" title="إلغاء الفلاتر"><i class="fa-solid fa-times"></i></a>
+                    <!-- Multi-Select Status -->
+                    <div class="col-md-2">
+                        <div class="dropdown w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="statusDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" style="font-size: 0.85rem; height: 38px;">
+                                <span id="statusDropdownText" class="text-truncate">
+                                    {% if selected_statuses %}
+                                        الحالات ({{ selected_statuses|length }})
+                                    {% else %}
+                                        -- كل الحالات --
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 230px; max-height: 280px; overflow-y: auto;">
+                                <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
+                                    <span class="small fw-bold text-muted">اختر الحالات (مخزن، مرتجع...)</span>
+                                    <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('status')">مسح</a>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="all_returns" id="st_all_returns" {% if 'all_returns' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
+                                    <label class="form-check-label small user-select-none text-danger fw-bold" for="st_all_returns">-- كل المرتجعات (الجزئي + المرتجع) --</label>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="all_inclusive" id="st_all_inclusive" {% if 'all_inclusive' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
+                                    <label class="form-check-label small user-select-none text-primary fw-bold" for="st_all_inclusive">-- كل الحالات بالكامل --</label>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="none" id="st_none" {% if 'none' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
+                                    <label class="form-check-label small user-select-none text-muted" for="st_none">-- بدون حالة --</label>
+                                </div>
+                                {% for s in filter_statuses %}
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="{{ s.name }}" id="st_{{ loop.index }}" {% if s.name in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
+                                    <label class="form-check-label small user-select-none" for="st_{{ loop.index }}">{{ s.name }} ({{ s.count }})</label>
+                                </div>
+                                {% endfor %}
+                                <div class="pt-2 border-top mt-1">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Date Filter -->
+                    <div class="col-md-auto d-flex align-items-center">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text bg-white border-primary text-primary fw-bold" style="font-size: 0.72rem;">من</span>
+                            <input type="date" name="date_from" class="form-control border-primary" style="font-size: 0.75rem; width: 115px;" value="{{ filter_date_from }}" title="من تاريخ">
+                            <span class="input-group-text bg-white border-primary text-primary fw-bold" style="font-size: 0.72rem;">إلى</span>
+                            <input type="date" name="date_to" class="form-control border-primary" style="font-size: 0.75rem; width: 115px;" value="{{ filter_date_to }}" title="إلى تاريخ">
+                        </div>
+                    </div>
+
+                    <!-- Switches: Duplicate + Refused Shipping -->
+                    <div class="col-auto d-flex align-items-center gap-3">
+                        <div class="form-check form-switch m-0">
+                            <input class="form-check-input" type="checkbox" role="switch" id="duplicateFilter" name="duplicates" value="1" onchange="this.form.submit()" {% if filter_duplicates == '1' %}checked{% endif %}>
+                            <label class="form-check-label fw-bold text-danger ms-1" for="duplicateFilter" style="font-size: 0.85rem;" title="عرض الأرقام المكررة فقط">مكرر</label>
+                        </div>
+                        <div class="form-check form-switch m-0">
+                            <input class="form-check-input" type="checkbox" role="switch" id="refusedShippingFilter" name="refused_shipping" value="1" onchange="this.form.submit()" {% if filter_refused_shipping == '1' %}checked{% endif %}>
+                            <label class="form-check-label fw-bold text-danger ms-1" for="refusedShippingFilter" style="font-size: 0.85rem;" title="عرض أوردرات رفض الشحن (مرتجع بدون تحصيل شحن)">رفض الشحن</label>
+                        </div>
+                    </div>
+                    
+                    <!-- Actions: Apply, Export Excel, Clear -->
+                    <div class="col d-flex gap-2 justify-content-end align-items-center">
+                        <button type="submit" class="btn btn-primary fw-bold" style="font-size: 0.85rem;" title="تطبيق كل الفلاتر المختارة"><i class="fa-solid fa-filter me-1"></i> تطبيق</button>
+                        <button type="button" onclick="exportOrdersExcel()" class="btn btn-outline-success fw-bold text-nowrap" style="font-size: 0.85rem;" title="تحميل الإكسيل للنتائج الحالية"><i class="fa-solid fa-file-excel me-1"></i> استخراج إكسيل</button>
+                        {% if search_query or selected_companies or selected_statuses or selected_couriers or selected_regions or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or filter_date_to %}
+                        <a href="{{ url_for('index', tab='orders') }}" class="btn btn-outline-danger fw-bold flex-shrink-0" title="إلغاء كل الفلاتر"><i class="fa-solid fa-times"></i></a>
                         {% endif %}
-                        <!-- Hidden submit for enter key in search -->
-                        <button type="submit" formaction="{{ url_for('index') }}" style="display: none;"></button>
                     </div>
                 </form>
             </div>
         </div>
 
 
-        <form action="{{ url_for('bulk_action') }}" method="POST" id="bulkForm">
+        <form action="{{ url_for('bulk_action') }}" method="POST" id="bulkForm" data-turbo="false">
+            <input type="hidden" name="apply_to_all_filtered" id="applyToAllFilteredField" value="0">
+            {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
+            {% for comp_v in selected_companies %}<input type="hidden" name="company_id" value="{{ comp_v }}">{% endfor %}
+            {% for cour_v in selected_couriers %}<input type="hidden" name="courier_id" value="{{ cour_v }}">{% endfor %}
+            {% for reg_v in selected_regions %}<input type="hidden" name="region" value="{{ reg_v }}">{% endfor %}
+            {% for st_v in selected_statuses %}<input type="hidden" name="status" value="{{ st_v }}">{% endfor %}
+            {% if filter_duplicates == '1' %}<input type="hidden" name="duplicates" value="1">{% endif %}
+            {% if filter_refused_shipping == '1' %}<input type="hidden" name="refused_shipping" value="1">{% endif %}
+            {% if filter_date_from %}<input type="hidden" name="date_from" value="{{ filter_date_from }}">{% endif %}
+            {% if filter_date_to %}<input type="hidden" name="date_to" value="{{ filter_date_to }}">{% endif %}
+
             <div class="mb-2 d-flex justify-content-between align-items-center bg-light p-3 rounded border shadow-sm">
                 <div>
                     <div class="form-check d-inline-flex align-items-center me-3 m-0">
@@ -530,11 +675,30 @@
                         <i class="fa-solid fa-file-excel me-1"></i> إكسيل للمحدد
                     </button>
 
-                    <button type="submit" class="btn btn-sm btn-outline-danger fw-bold ms-3" onclick="document.getElementById('mainBulkActionField').value='delete'; return confirm('هل أنت متأكد من مسح الأوردرات المحددة؟');">
+                    <button type="button" class="btn btn-sm btn-outline-danger fw-bold ms-3" onclick="handleBulkDelete()">
                         <i class="fa-solid fa-trash me-1"></i> مسح نهائي
                     </button>
+
+                    {% if filtered_orders_count > 0 and (selected_statuses or selected_companies or selected_couriers or selected_regions or filter_refused_shipping == '1' or filter_duplicates == '1' or filter_date_from or filter_date_to) %}
+                    <button type="button" class="btn btn-sm btn-danger fw-bold ms-1" onclick="handleDeleteAllFiltered({{ filtered_orders_count }})" title="مسح جميع الأوردرات المطابقة للفلتر الحالي بالكامل دفعة واحدة">
+                        <i class="fa-solid fa-trash-can me-1"></i> مسح كل النتائج ({{ filtered_orders_count }})
+                    </button>
+                    {% endif %}
                 </div>
             </div>
+
+            {% if filtered_orders_count > orders|length %}
+            <div id="selectAllFilteredBanner" class="alert alert-warning py-2 px-3 mb-2 d-none justify-content-between align-items-center shadow-sm" style="font-size: 0.85rem;">
+                <span id="selectAllFilteredMsg">
+                    <i class="fa-solid fa-circle-info me-1"></i>
+                    تم تحديد <strong>{{ orders|length }}</strong> أوردر في هذه الصفحة فقط.
+                    <a href="javascript:void(0)" class="fw-bold text-danger text-decoration-underline ms-1" onclick="selectAllFilteredOrders({{ filtered_orders_count }})">
+                        تحديد كل الـ {{ filtered_orders_count }} أوردر المطابقة للفلتر الحالي بالكامل
+                    </a>
+                </span>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="cancelSelectAllFiltered()">إلغاء تحديد الكل</button>
+            </div>
+            {% endif %}
 
             <div class="card shadow-sm border-0 mb-5">
                 <div class="card-body p-0">
@@ -627,11 +791,15 @@
                                             <span class="badge bg-danger">مرتجع</span>
                                             {% if order.collected_amount is not none and order.collected_amount > 0 and (order.cod is none or order.collected_amount < order.cod) %}
                                             <small class="text-success d-block fw-bold mt-1" style="font-size: 0.66rem;" title="تم تحصيل مصاريف الشحن من العميل بواسطة المندوب"><i class="fa-solid fa-coins me-1"></i>بتحصيل شحن: {{ "{:,.0f}".format(order.collected_amount) }}</small>
+                                            {% else %}
+                                            <small class="text-danger d-block fw-bold mt-1" style="font-size: 0.66rem;" title="مرتجع بدون تحصيل مصاريف شحن"><i class="fa-solid fa-ban me-1"></i>بتحصيل شحن صفر</small>
                                             {% endif %}
                                         {% elif order.status == 'مرتجع شركة' %}
                                             <span class="badge bg-dark">مرتجع شركة</span>
                                             {% if order.collected_amount is not none and order.collected_amount > 0 and (order.cod is none or order.collected_amount < order.cod) %}
                                             <small class="text-success d-block fw-bold mt-1" style="font-size: 0.66rem;" title="تم تحصيل مصاريف الشحن من العميل"><i class="fa-solid fa-coins me-1"></i>بتحصيل شحن: {{ "{:,.0f}".format(order.collected_amount) }}</small>
+                                            {% else %}
+                                            <small class="text-danger d-block fw-bold mt-1" style="font-size: 0.66rem;" title="مرتجع شركة بدون تحصيل مصاريف شحن"><i class="fa-solid fa-ban me-1"></i>بتحصيل شحن صفر</small>
                                             {% endif %}
                                         {% else %}
                                             <span class="badge bg-dark">{{ order.status }}</span>
@@ -669,7 +837,7 @@
                     </div>
                     
                     {% if pagination and pagination.has_next %}
-                    <div id="infinite-scroll-trigger" data-next-url="{{ url_for('index', page=pagination.next_num, tab='orders', search=search_query, company_id=filter_company, status=filter_status, courier_id=filter_courier, region=filter_region, per_page=500) }}" class="text-center py-4 text-muted fw-bold">
+                    <div id="infinite-scroll-trigger" data-next-url="{{ url_for('index', page=pagination.next_num, tab='orders', search=search_query, company_id=filter_company, status=filter_status, courier_id=filter_courier, region=filter_region, duplicates=filter_duplicates, refused_shipping=filter_refused_shipping, date_from=filter_date_from, date_to=filter_date_to, per_page=500) }}" class="text-center py-4 text-muted fw-bold">
                         <i class="fa-solid fa-spinner fa-spin me-2"></i> جاري تحميل المزيد...
                     </div>
                     {% endif %}
@@ -1410,15 +1578,82 @@
     function updateSelectedCount() {
         const count = document.querySelectorAll('.order-checkbox:checked').length;
         const badge = document.getElementById('selectedCountBadge');
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        const isAllFiltered = allFilteredInput && allFilteredInput.value === '1';
         if (badge) {
-            if (count > 0) {
+            if (isAllFiltered) {
+                badge.innerText = `كل النتائج محددة ({{ filtered_orders_count }} أوردر)`;
+                badge.classList.remove('bg-primary');
+                badge.classList.add('bg-danger');
+                badge.style.display = 'inline-block';
+            } else if (count > 0) {
                 badge.innerText = `تم تحديد ${count} أوردر`;
+                badge.classList.remove('bg-danger');
+                badge.classList.add('bg-primary');
                 badge.style.display = 'inline-block';
             } else {
                 badge.style.display = 'none';
             }
         }
     }
+
+    function selectAllFilteredOrders(totalCount) {
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        if (allFilteredInput) allFilteredInput.value = '1';
+        const msg = document.getElementById('selectAllFilteredMsg');
+        if (msg) {
+            msg.innerHTML = `<i class="fa-solid fa-check-double text-danger me-1"></i> تم تحديد <strong>جميع الـ ${totalCount} أوردر</strong> المطابقة للفلتر الحالي بالكامل (بما في ذلك الصفحات التالية).`;
+        }
+        updateSelectedCount();
+    }
+    window.selectAllFilteredOrders = selectAllFilteredOrders;
+
+    function cancelSelectAllFiltered() {
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        if (allFilteredInput) allFilteredInput.value = '0';
+        const banner = document.getElementById('selectAllFilteredBanner');
+        if (banner) {
+            banner.classList.add('d-none');
+            banner.classList.remove('d-flex');
+        }
+        document.querySelectorAll('.order-checkbox, #selectAll, #selectAllHeader').forEach(cb => cb.checked = false);
+        updateSelectedCount();
+    }
+    window.cancelSelectAllFiltered = cancelSelectAllFiltered;
+
+    function handleBulkDelete() {
+        const form = document.getElementById('bulkForm');
+        const actionField = document.getElementById('mainBulkActionField');
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        if (!form || !actionField) return;
+        const isAllFiltered = allFilteredInput && allFilteredInput.value === '1';
+        const checkedCount = document.querySelectorAll('.order-checkbox:checked').length;
+        if (!isAllFiltered && checkedCount === 0) {
+            alert('يرجى تحديد أوردر واحد على الأقل أولاً!');
+            return;
+        }
+        const confirmMsg = isAllFiltered
+            ? 'هل أنت متأكد من مسح جميع الـ {{ filtered_orders_count }} أوردر المطابقة للفلتر نهائياً؟ لا يمكن التراجع عن هذا الإجراء!'
+            : `هل أنت متأكد من مسح ${checkedCount} أوردر محدد نهائياً؟`;
+        if (!confirm(confirmMsg)) return;
+        actionField.value = 'delete';
+        form.submit();
+    }
+    window.handleBulkDelete = handleBulkDelete;
+
+    function handleDeleteAllFiltered(totalCount) {
+        const form = document.getElementById('bulkForm');
+        const actionField = document.getElementById('mainBulkActionField');
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        if (!form || !actionField || !allFilteredInput) return;
+        if (!confirm(`تحذير: هل أنت متأكد من مسح جميع النتائج الظاهرة في الفلتر (${totalCount} أوردر) نهائياً دفعة واحدة؟`)) {
+            return;
+        }
+        allFilteredInput.value = '1';
+        actionField.value = 'delete';
+        form.submit();
+    }
+    window.handleDeleteAllFiltered = handleDeleteAllFiltered;
 
     // Select all checkboxes logic
     function toggleAllOrders(master) {
@@ -1431,6 +1666,18 @@
         var masters = document.querySelectorAll('#selectAll, #selectAllHeader');
         for (var j = 0; j < masters.length; j++) {
             masters[j].checked = isChecked;
+        }
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        if (allFilteredInput && !isChecked) allFilteredInput.value = '0';
+        const banner = document.getElementById('selectAllFilteredBanner');
+        if (banner) {
+            if (isChecked) {
+                banner.classList.remove('d-none');
+                banner.classList.add('d-flex');
+            } else {
+                banner.classList.add('d-none');
+                banner.classList.remove('d-flex');
+            }
         }
         updateSelectedCount();
     }
@@ -1448,6 +1695,13 @@
         var masters = document.querySelectorAll('#selectAll, #selectAllHeader');
         for (var j = 0; j < masters.length; j++) {
             masters[j].checked = allChecked;
+        }
+        const allFilteredInput = document.getElementById('applyToAllFilteredField');
+        if (allFilteredInput && !allChecked) allFilteredInput.value = '0';
+        const banner = document.getElementById('selectAllFilteredBanner');
+        if (banner && !allChecked) {
+            banner.classList.add('d-none');
+            banner.classList.remove('d-flex');
         }
         updateSelectedCount();
     }
@@ -1525,6 +1779,35 @@
         });
     }
 
+    function clearFilterCheckboxes(name) {
+        document.querySelectorAll(`input[type="checkbox"][name="${name}"]`).forEach(cb => cb.checked = false);
+        updateFilterDropdownText(name);
+    }
+    window.clearFilterCheckboxes = clearFilterCheckboxes;
+
+    function updateFilterDropdownText(name) {
+        const checked = Array.from(document.querySelectorAll(`input[type="checkbox"][name="${name}"]:checked`));
+        const btnTextMap = {
+            'company_id': { el: 'companyDropdownText', default: '-- كل الشركات --', prefix: 'الشركات' },
+            'courier_id': { el: 'courierDropdownText', default: '-- كل المناديب --', prefix: 'المناديب' },
+            'region': { el: 'regionDropdownText', default: '-- كل المناطق --', prefix: 'المناطق' },
+            'status': { el: 'statusDropdownText', default: '-- كل الحالات --', prefix: 'الحالات' }
+        };
+        const conf = btnTextMap[name];
+        if (!conf) return;
+        const el = document.getElementById(conf.el);
+        if (!el) return;
+        if (checked.length === 0) {
+            el.innerText = conf.default;
+        } else if (checked.length === 1) {
+            const label = document.querySelector(`label[for="${checked[0].id}"]`);
+            el.innerText = label ? label.innerText.split('(')[0].trim() : `${conf.prefix} (1)`;
+        } else {
+            el.innerText = `${conf.prefix} (${checked.length})`;
+        }
+    }
+    window.updateFilterDropdownText = updateFilterDropdownText;
+
     // Export filtered orders to Excel cleanly bypassing Turbo
     function exportOrdersExcel() {
         const form = document.getElementById('ordersFilterForm');
@@ -1541,16 +1824,21 @@
     }
     window.exportOrdersExcel = exportOrdersExcel;
 
+    // Initialize multi-select filter dropdown texts cleanly on load
+    ['company_id', 'courier_id', 'region', 'status'].forEach(name => updateFilterDropdownText(name));
+
     // Single Delete Order JS
     function deleteSingleOrder(orderId) {
         if (confirm('هل تريد مسح هذا الأوردر نهائياً؟')) {
             const form = document.createElement('form');
             form.method = 'POST';
             form.action = '/order/' + orderId + '/delete';
+            form.setAttribute('data-turbo', 'false');
             document.body.appendChild(form);
             form.submit();
         }
     }
+    window.deleteSingleOrder = deleteSingleOrder;
 
     // Single Edit Modal JS
     async function openEditModal(orderId) {

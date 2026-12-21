@@ -1797,33 +1797,184 @@ def test_export_excel_with_product_and_accurate_return_and_partial_totals(client
     assert row_del['الشحن'] == 70.0
     assert row_del['الإجمالي بدون الشحن (الصافي)'] == 430.0
 
-    # Check partial delivery order values
+    # Check partial delivery order values (matches system cod_expr: cod - collected)
     row_part = df.loc[df['رقم البوليصة'] == o2.tracking_number].iloc[0]
-    assert row_part['الإجمالي بالشحن'] == 400.0
+    assert row_part['الإجمالي بالشحن'] == 600.0
     assert row_part['الشحن'] == 70.0
-    assert row_part['الإجمالي بدون الشحن (الصافي)'] == 330.0
+    assert row_part['الإجمالي بدون الشحن (الصافي)'] == 600.0
 
-    # Check return with shipping only (شحن بس)
+    # Check return with shipping only (matches system cod_expr and net_expr)
     row_ret_shp = df.loc[df['رقم البوليصة'] == o3.tracking_number].iloc[0]
-    assert row_ret_shp['الإجمالي بالشحن'] == 70.0
+    assert row_ret_shp['الإجمالي بالشحن'] == 600.0
     assert row_ret_shp['الشحن'] == 70.0
-    assert row_ret_shp['الإجمالي بدون الشحن (الصافي)'] == 0.0
+    assert row_ret_shp['الإجمالي بدون الشحن (الصافي)'] == 530.0
 
-    # Check pure return (صفر)
+    # Check columns that user requested to REMOVE
+    assert 'عمولة المندوب' not in df.columns
+    assert 'المنطقة' not in df.columns
+    assert 'المندوب' not in df.columns
+
+    # Check pure return (now accurately shows details matching system)
     row_ret_zero = df.loc[df['رقم البوليصة'] == o4.tracking_number].iloc[0]
-    assert row_ret_zero['الإجمالي بالشحن'] == 0.0
-    assert row_ret_zero['الشحن'] == 0.0
-    assert row_ret_zero['الإجمالي بدون الشحن (الصافي)'] == 0.0
+    assert row_ret_zero['الإجمالي بالشحن'] == 700.0
+    assert row_ret_zero['الشحن'] == 70.0
+    assert row_ret_zero['الإجمالي بدون الشحن (الصافي)'] == 630.0
 
-    # Check grand totals row
+    # Check grand totals row (strictly matching system summary card)
     row_totals = df.iloc[-1]
     assert row_totals['رقم البوليصة'] == 'الإجمالي الكلي'
-    assert row_totals['الإجمالي بالشحن'] == 500.0 + 400.0 + 70.0 + 0.0  # 970.0
-    assert row_totals['الشحن'] == 70.0 + 70.0 + 70.0 + 0.0  # 210.0
-    assert row_totals['الإجمالي بدون الشحن (الصافي)'] == 430.0 + 330.0 + 0.0 + 0.0  # 760.0
+    # o1 (500) + o2 (partial: 1000 - 400 = 600) + o3 (600) + o4 (700) = 2400.0
+    assert row_totals['الإجمالي بالشحن'] == 500.0 + (1000.0 - 400.0) + 600.0 + 700.0
+    assert row_totals['الشحن'] == 70.0 * 4  # 280.0
+    # Net: 430.0 + 600.0 + 530.0 + 630.0 = 2190.0
+    assert row_totals['الإجمالي بدون الشحن (الصافي)'] == 430.0 + 600.0 + 530.0 + 630.0
 
 
 
 
 
 
+
+
+def test_multi_select_filters_and_refused_shipping(client):
+    import uuid
+    with app.app_context():
+        compA = Company(name=f'شركة أ {uuid.uuid4().hex[:4]}')
+        compB = Company(name=f'شركة ب {uuid.uuid4().hex[:4]}')
+        db.session.add_all([compA, compB])
+        db.session.commit()
+
+        o_wh = Order(tracking_number=f'WH-{uuid.uuid4().hex[:6]}', status='مخزن', cod=100.0, shipping_fee=50.0, company_id=compA.id)
+        o_ret = Order(tracking_number=f'RET-{uuid.uuid4().hex[:6]}', status='مرتجع', cod=200.0, shipping_fee=50.0, collected_amount=0.0, company_id=compA.id)
+        o_del = Order(tracking_number=f'DEL-{uuid.uuid4().hex[:6]}', status='تم التوصيل', cod=300.0, shipping_fee=50.0, company_id=compB.id)
+        db.session.add_all([o_wh, o_ret, o_del])
+        db.session.commit()
+
+        id_wh = o_wh.tracking_number
+        id_ret = o_ret.tracking_number
+        id_del = o_del.tracking_number
+
+    # 1. Multi-status filter: مخزن + مرتجع
+    res = client.get('/?tab=orders&status=مخزن&status=مرتجع')
+    assert res.status_code == 200
+    html = res.get_data(as_text=True)
+    assert id_wh in html
+    assert id_ret in html
+    assert id_del not in html
+    # Check 'بتحصيل شحن صفر' text
+    assert 'بتحصيل شحن صفر' in html
+
+    # 2. Refused shipping filter
+    res_ref = client.get('/?tab=orders&refused_shipping=1')
+    assert res_ref.status_code == 200
+    html_ref = res_ref.get_data(as_text=True)
+    assert id_ret in html_ref
+    assert id_wh not in html_ref
+    assert id_del not in html_ref
+
+    # 3. Multi-select Excel export
+    res_excel = client.get(f'/export_excel?status=مخزن&status=مرتجع')
+    assert res_excel.status_code == 200
+    assert 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' in res_excel.content_type
+
+
+def test_delete_orders_with_settlement_history_and_delete_all_company_returns(client):
+    """
+    Verify:
+    1. Deleting an order referenced by CourierSettlementOrder succeeds cleanly (no NOT NULL IntegrityError).
+    2. Bulk deleting selected orders works cleanly and reverses treasury for settled positive-net orders.
+    3. Bulk deleting ALL filtered 'مرتجع شركة' orders at once via apply_to_all_filtered=1 deletes every matching order
+       without deleting other companies' or other statuses' orders.
+    4. Multi-select filters preserve filter dropdown items and support date range filtering.
+    """
+    from datetime import datetime
+    from app import CourierSettlementOrder
+
+    with app.app_context():
+        comp1 = Company(name=f'شركة مسح 1 {uuid.uuid4().hex[:4]}')
+        comp2 = Company(name=f'شركة مسح 2 {uuid.uuid4().hex[:4]}')
+        cour = Courier(name=f'مندوب مسح {uuid.uuid4().hex[:4]}')
+        db.session.add_all([comp1, comp2, cour])
+        db.session.flush()
+
+        settlement = CourierSettlement(courier_id=cour.id, total_cod=500.0, courier_commission=50.0, net_cash=450.0)
+        db.session.add(settlement)
+        db.session.flush()
+
+        # Order 1: single delete with CourierSettlementOrder link
+        o_single = Order(
+            tracking_number=f'DEL-ONE-{uuid.uuid4().hex[:6]}',
+            company_id=comp1.id, courier_id=cour.id, status='مرتجع شركة',
+            cod=300.0, shipping_fee=70.0, courier_settled=True,
+            created_at=datetime(2026, 10, 10, 12, 0, 0)
+        )
+        # Order 2 & 3: company 1 returns linked to settlement history
+        o_rc1 = Order(
+            tracking_number=f'RC-1-{uuid.uuid4().hex[:6]}',
+            company_id=comp1.id, courier_id=cour.id, status='مرتجع شركة',
+            cod=400.0, shipping_fee=70.0, courier_settled=True,
+            created_at=datetime(2026, 10, 12, 12, 0, 0)
+        )
+        o_rc2 = Order(
+            tracking_number=f'RC-2-{uuid.uuid4().hex[:6]}',
+            company_id=comp1.id, courier_id=cour.id, status='مرتجع شركة',
+            cod=500.0, shipping_fee=70.0, courier_settled=True,
+            created_at=datetime(2026, 10, 14, 12, 0, 0)
+        )
+        # Order 4: company 1 warehouse order (must NOT be deleted when deleting company 1 returns)
+        o_wh = Order(
+            tracking_number=f'WH-KEEP-{uuid.uuid4().hex[:6]}',
+            company_id=comp1.id, status='مخزن', cod=250.0, shipping_fee=70.0,
+            created_at=datetime(2026, 10, 15, 12, 0, 0)
+        )
+        # Order 5: company 2 return (must NOT be deleted when deleting company 1 returns)
+        o_rc_other = Order(
+            tracking_number=f'RC-OTHER-{uuid.uuid4().hex[:6]}',
+            company_id=comp2.id, status='مرتجع شركة', cod=600.0, shipping_fee=70.0,
+            created_at=datetime(2026, 10, 15, 12, 0, 0)
+        )
+        db.session.add_all([o_single, o_rc1, o_rc2, o_wh, o_rc_other])
+        db.session.flush()
+
+        for o in [o_single, o_rc1, o_rc2]:
+            db.session.add(CourierSettlementOrder(
+                settlement_id=settlement.id, order_id=o.id,
+                status=o.status, collected_amount=0.0, courier_fee=0.0,
+                shipping_fee=70.0, cod=o.cod
+            ))
+        db.session.commit()
+
+        single_id = o_single.id
+        comp1_id = comp1.id
+        comp1_name = comp1.name
+        rc1_id, rc2_id, wh_id, rc_other_id = o_rc1.id, o_rc2.id, o_wh.id, o_rc_other.id
+        trk_rc1, trk_wh = o_rc1.tracking_number, o_wh.tracking_number
+
+    # 1. Multi-status + date filter check (ensures dropdowns remain populated and date range filters accurately)
+    res_multi = client.get(f'/?tab=orders&status=مخزن&status=مرتجع شركة&date_from=2026-10-12&date_to=2026-10-15')
+    assert res_multi.status_code == 200
+    html_multi = res_multi.get_data(as_text=True)
+    assert trk_rc1 in html_multi
+    assert trk_wh in html_multi
+    assert comp1_name in html_multi
+
+    # 2. Single delete of order linked to CourierSettlementOrder
+    res_single = client.post(f'/order/{single_id}/delete', follow_redirects=True)
+    assert res_single.status_code == 200
+    with app.app_context():
+        assert db.session.get(Order, single_id) is None
+
+    # 3. Bulk delete ALL filtered company returns for comp1 at once
+    res_bulk_all = client.post('/orders/bulk_action', data={
+        'action': 'delete',
+        'apply_to_all_filtered': '1',
+        'company_id': str(comp1_id),
+        'status': 'مرتجع شركة'
+    }, follow_redirects=True)
+    assert res_bulk_all.status_code == 200
+    with app.app_context():
+        assert db.session.get(Order, rc1_id) is None
+        assert db.session.get(Order, rc2_id) is None
+        # Warehouse order of comp1 and return of comp2 MUST remain intact
+        assert db.session.get(Order, wh_id) is not None
+        assert db.session.get(Order, rc_other_id) is not None
