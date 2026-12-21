@@ -154,10 +154,13 @@
                             <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">(الحسابات متزنة وخالصة)</small>
                             {% endif %}
                         </div>
-                        <div class="text-end">
+                        <div class="text-end d-flex flex-column gap-1">
                             <a href="{{ url_for('company_accounting') }}" class="btn btn-sm btn-outline-info fw-bold shadow-sm" style="font-size: 0.72rem; padding: 2px 8px;" title="فتح كشف حساب الشركات">
                                 <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> كشف
                             </a>
+                            <button type="button" class="btn btn-sm btn-outline-primary fw-bold shadow-sm" style="font-size: 0.72rem; padding: 2px 8px;" data-bs-toggle="modal" data-bs-target="#newCompanyModal" title="إضافة شركة جديدة">
+                                <i class="fa-solid fa-plus me-1"></i> شركة
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -213,7 +216,7 @@
                                 <i class="fa-solid fa-circle-info ms-1" style="font-size: 0.75rem; opacity: 0.85;"></i>
                             </h6>
                             <h3 class="fw-bold text-white mb-0" style="font-size: 1.45rem;">{{ "{:,.2f}".format(company_profit) }} ج.م</h3>
-                            <small class="text-white-50" style="font-size: 0.7rem;"><i class="fa-solid fa-hand-pointer me-1"></i>انقر لعرض تفاصيل الـ {{ profit_orders|length }} شحنة</small>
+                            <small class="text-white-50" style="font-size: 0.7rem;"><i class="fa-solid fa-hand-pointer me-1"></i>الدورة الحالية: {{ profit_orders_count }} شحنة (اضغط للأرشيف)</small>
                         </div>
                         <div class="text-end">
                             <button type="button" class="btn btn-sm btn-outline-light fw-bold shadow-sm" style="font-size: 0.75rem; padding: 3px 8px;" data-bs-toggle="modal" data-bs-target="#resetProfitModal" title="تصفير أرباح الدورة">
@@ -290,78 +293,25 @@
             </div>
         </div>
 
-        <div class="row">
-            <div class="col-md-6 mb-4">
-                <div class="card shadow-sm border-0 h-100">
-                    <div class="card-header bg-white fw-bold"><i class="fa-solid fa-map-location-dot text-info me-2"></i> إحصائيات المناطق</div>
-                    <div class="card-body p-0">
-                        <table class="table table-hover mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>المنطقة</th>
-                                    <th>الأوردرات</th>
-                                    <th>الصافي (ج.م)</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for r_name, count, net in region_stats %}
-                                <tr>
-                                    <td class="fw-bold"><span class="badge d-inline-block border border-secondary text-dark" style="background-color: {{ r_name|string_color }};">{{ r_name if r_name else 'غير محدد' }}</span></td>
-                                    <td>{{ count }}</td>
-                                    <td class="text-success fw-bold">{{ "{:,.2f}".format(net or 0) }}</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="col-md-6 mb-4">
-                <div class="card shadow-sm border-0 h-100">
-                    <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
-                        <div><i class="fa-solid fa-building text-primary me-2"></i> إحصائيات الشركات</div>
-                        <button type="button" class="btn btn-sm btn-outline-primary fw-bold rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#newCompanyModal">
-                            <i class="fa-solid fa-plus me-1"></i> إضافة شركة
-                        </button>
-                    </div>
-                    <div class="card-body p-0">
-                        <table class="table table-hover mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>الشركة</th>
-                                    <th>الأوردرات</th>
-                                    <th>الصافي (ج.م)</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for c_name, count, net in company_stats %}
-                                <tr>
-                                    <td class="fw-bold"><span class="badge bg-info text-dark">{{ c_name }}</span></td>
-                                    <td>{{ count }}</td>
-                                    <td class="text-success fw-bold">{{ "{:,.2f}".format(net or 0) }}</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-        
         <!-- Treasury Manual Deposit History -->
         <div class="card shadow-sm border-0 mb-4 bg-light">
-            <div class="card-header bg-white fw-bold d-flex flex-wrap justify-content-between align-items-center py-2">
-                <div class="mb-2 mb-md-0"><i class="fa-solid fa-clock-rotate-left text-secondary me-2"></i> سجل الإيداعات اليدوية (الخزينة والمحفظة)</div>
-                <div style="max-width: 300px; width: 100%;">
-                    <div class="input-group input-group-sm">
+            <div class="card-header bg-white fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+                <div><i class="fa-solid fa-clock-rotate-left text-secondary me-2"></i> سجل الإيداعات والحركات اليدوية (الخزينة والمحفظة)</div>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <select id="depositDateFilter" class="form-select form-select-sm border-primary fw-bold" style="width: 175px;" onchange="filterDeposits()" title="تصفية حسب التاريخ">
+                        <option value="">-- كل التواريخ --</option>
+                        {% for d in deposit_dates %}
+                        <option value="{{ d }}">{{ d }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="input-group input-group-sm" style="width: 220px;">
                         <span class="input-group-text bg-light"><i class="fa-solid fa-search"></i></span>
-                        <input type="text" id="depositSearch" class="form-control border-secondary" placeholder="بحث بالتاريخ (مثال: 9-8 أو 2026-09)..." onkeyup="filterDeposits()">
+                        <input type="text" id="depositSearch" class="form-control border-secondary" placeholder="بحث في البيان أو النوع..." onkeyup="filterDeposits()">
                     </div>
                 </div>
             </div>
             <div class="card-body p-0">
-                <div class="table-responsive" style="max-height: 250px; overflow-y: auto;">
+                <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
                     <table class="table table-hover mb-0 align-middle">
                         <thead class="table-light sticky-top">
                             <tr>
@@ -374,7 +324,7 @@
                         </thead>
                         <tbody id="depositTableBody">
                             {% for tx in deposit_history %}
-                            <tr class="deposit-row">
+                            <tr class="deposit-row" data-date="{{ tx.created_at.strftime('%Y-%m-%d') if tx.created_at else '' }}">
                                 <td><small class="text-muted">{{ tx.created_at.strftime('%Y-%m-%d %I:%M %p') }}</small></td>
                                 <td class="fw-bold {% if tx.amount < 0 %}text-danger{% else %}text-success{% endif %}">
                                     {{ "{:+,.2f}".format(tx.amount) }}
@@ -1642,29 +1592,20 @@
 
     // === Deposit History Filter ===
     function filterDeposits() {
-        let query = document.getElementById('depositSearch').value.toLowerCase().trim();
-        // Allow user to type "8/2" -> "8-2"
-        query = query.replace(/\//g, '-');
-        // Remove leading zeros from query (e.g. "08-02" -> "8-2", or "9-08" -> "9-8")
-        query = query.replace(/(^|-)0+/g, '$1');
+        const selectedDate = document.getElementById('depositDateFilter') ? document.getElementById('depositDateFilter').value.trim() : '';
+        let query = document.getElementById('depositSearch') ? document.getElementById('depositSearch').value.toLowerCase().trim() : '';
+        query = query.replace(/\//g, '-').replace(/(^|-)0+/g, '$1');
         
         const rows = document.querySelectorAll('#depositTableBody tr.deposit-row');
-        
         rows.forEach(row => {
-            let dateText = row.children[0].innerText.toLowerCase();
-            // Remove leading zeros from table date (e.g. "2026-09-08" -> "2026-9-8")
-            dateText = dateText.replace(/(^|-)0+/g, '$1');
-            
-            const notesText = row.children[3].innerText.toLowerCase();
-            
-            // Search in date or notes
-            if (dateText.includes(query) || notesText.includes(query)) {
-                row.style.display = '';
-            } else {
-                row.style.display = 'none';
-            }
+            const rowDate = row.getAttribute('data-date') || '';
+            const rowText = row.innerText.toLowerCase();
+            const matchesDate = !selectedDate || rowDate === selectedDate;
+            const matchesQuery = !query || rowText.includes(query);
+            row.style.display = (matchesDate && matchesQuery) ? '' : 'none';
         });
     }
+    window.filterDeposits = filterDeposits;
 
     function updateSelectedCount() {
         const count = document.querySelectorAll('.order-checkbox:checked').length;
@@ -2333,112 +2274,77 @@
     </div>
 </div>
 
-<!-- Modal: Profit Breakdown (تفاصيل الأرباح المحصلة) -->
+<!-- Modal: Profit Breakdown (ملخص وأرشيف الأرباح الشهرية) -->
 <div class="modal fade" id="profitBreakdownModal" tabindex="-1" aria-labelledby="profitBreakdownModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content border-0 shadow-lg">
             <div class="modal-header bg-success text-white">
                 <h5 class="modal-title fw-bold" id="profitBreakdownModalLabel">
-                    <i class="fa-solid fa-coins me-2"></i> تفاصيل الأرباح المُحصلة (حسابات المناديب المُقفلة)
+                    <i class="fa-solid fa-coins me-2"></i> تفاصيل الأرباح المُحصلة (الدورة الحالية والأرشيف الشهري)
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
                 <div class="row g-3 mb-4 text-center">
-                    <div class="col-md-3">
+                    <div class="col-md-6">
                         <div class="p-3 bg-light rounded border">
-                            <small class="text-muted d-block fw-bold mb-1">عدد الشحنات المُحصلة</small>
-                            <span class="fs-5 fw-bold text-dark">{{ profit_orders|length }} شحنة</span>
+                            <small class="text-muted d-block fw-bold mb-1">عدد شحنات الدورة / الشهر الحالي</small>
+                            <span class="fs-4 fw-bold text-dark">{{ profit_orders_count }} شحنة</span>
                         </div>
                     </div>
-                    <div class="col-md-3">
-                        <div class="p-3 bg-light rounded border">
-                            <small class="text-muted d-block fw-bold mb-1">إجمالي أرباح الشحن</small>
-                            <span class="fs-5 fw-bold text-primary">{{ "{:,.2f}".format(profit_total_earned) }} ج.م</span>
-                        </div>
-                    </div>
-                    <div class="col-md-3">
-                        <div class="p-3 bg-light rounded border">
-                            <small class="text-muted d-block fw-bold mb-1">تصفيرات سابقة</small>
-                            <span class="fs-5 fw-bold text-danger">- {{ "{:,.2f}".format(profit_total_resets) }} ج.م</span>
-                        </div>
-                    </div>
-                    <div class="col-md-3">
+                    <div class="col-md-6">
                         <div class="p-3 bg-success bg-opacity-10 rounded border border-success">
-                            <small class="text-success d-block fw-bold mb-1">الصافي المعروض حالياً</small>
-                            <span class="fs-5 fw-bold text-success">{{ "{:,.2f}".format(company_profit) }} ج.م</span>
+                            <small class="text-success d-block fw-bold mb-1">صافي أرباح الدورة / الشهر الحالي</small>
+                            <span class="fs-4 fw-bold text-success">{{ "{:,.2f}".format(company_profit) }} ج.م</span>
                         </div>
                     </div>
                 </div>
 
-                <div class="alert alert-info py-2 px-3 small d-flex align-items-center mb-3">
-                    <i class="fa-solid fa-circle-check fs-5 me-2"></i>
-                    <div>
-                        <strong>تنبيه دقيق:</strong> الأرباح المحصلة تُحسب حصراً من الأوردرات التي تم <strong>تقفيل حسابها فعلياً مع المندوب</strong> واستلام فلوسها في الخزينة (شحن الأوردر - حساب المندوب = صافي ربحك).
-                    </div>
+                {% if profit_total_resets > 0 %}
+                <div class="alert alert-warning py-2 px-3 small mb-3">
+                    <i class="fa-solid fa-circle-info me-1"></i>
+                    إجمالي الأرباح التراكمي قبل التصفير الجديد: <strong>{{ "{:,.2f}".format(profit_total_earned) }} ج.م</strong> — تصفيرات سابقة: <strong>-{{ "{:,.2f}".format(profit_total_resets) }} ج.م</strong>.
+                    عند الضغط على <strong>«تصفير أرباح الشهر»</strong> ستُحفظ هذه الدورة في الأرشيف بالأسفل ويبدأ العداد من <strong>0 شحنة و 0.00 ج.م</strong>!
+                </div>
+                {% endif %}
+
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-calendar-check text-success me-2"></i> أرشيف أرباح الشهور / الدورات المصفّرة</h6>
+                    <button type="button" class="btn btn-sm btn-dark fw-bold" data-bs-dismiss="modal" data-bs-toggle="modal" data-bs-target="#resetProfitModal">
+                        <i class="fa-solid fa-rotate-left me-1"></i> تصفير أرباح الشهر الآن
+                    </button>
                 </div>
 
-                {% if profit_orders %}
-                <div class="table-responsive" style="max-height: 420px; overflow-y: auto;">
-                    <table class="table table-hover align-middle mb-0 text-center">
+                {% if profit_archives %}
+                <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                    <table class="table table-hover align-middle mb-0 text-center border">
                         <thead class="table-light sticky-top">
                             <tr>
                                 <th>#</th>
-                                <th>رقم البوليصة</th>
-                                <th>العميل</th>
-                                <th>المندوب</th>
-                                <th>الشركة / الراسل</th>
-                                <th>الحالة</th>
-                                <th>مصاريف الشحن</th>
-                                <th>حساب المندوب</th>
-                                <th>صافي الربح</th>
-                                <th>إجراءات</th>
+                                <th>الشهر / الدورة</th>
+                                <th>تاريخ التصفير</th>
+                                <th>عدد الشحنات</th>
+                                <th>صافي الأرباح</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {% for item in profit_orders %}
-                            {% set o = item.order %}
+                            {% for arch in profit_archives %}
                             <tr>
                                 <td class="text-muted small">{{ loop.index }}</td>
-                                <td class="fw-bold">{{ o.tracking_number }}</td>
-                                <td>{{ o.client_name }}</td>
-                                <td><span class="badge bg-secondary">{{ o.courier.name if o.courier else 'غير محدد' }}</span></td>
-                                <td>{{ o.company.name if o.company else '—' }}</td>
-                                <td>
-                                    {% if o.status == 'تم التوصيل' %}
-                                        <span class="badge bg-success">تم التوصيل</span>
-                                    {% elif o.status in ['تسليم جزئي / مرتجع', 'مرتجع شركة جزئي'] %}
-                                        <span class="badge bg-warning text-dark">{{ o.status }}</span>
-                                    {% elif o.status in ['مرتجع', 'مرتجع شركة'] %}
-                                        <span class="badge bg-info text-dark">مرتجع بشحن</span>
-                                    {% else %}
-                                        <span class="badge bg-secondary">{{ o.status }}</span>
-                                    {% endif %}
-                                </td>
-                                <td class="fw-bold text-primary">{{ "{:,.2f}".format(o.shipping_fee or 0.0) }} ج.م</td>
-                                <td class="text-muted">{{ "{:,.2f}".format(o.courier_fee or 0.0) }} ج.م</td>
-                                <td>
-                                    <span class="badge bg-success fs-6 px-2 py-1">
-                                        +{{ "{:,.2f}".format(item.profit) }} ج.م
-                                    </span>
-                                </td>
-                                <td>
-                                    <button type="button" class="btn btn-sm btn-primary fw-bold px-2 py-1 shadow-sm"
-                                        onclick="openSettlementEditModal({{ o.id }}, '{{ o.tracking_number }}', '{{ o.status }}', {{ o.shipping_fee or 0.0 }}, {{ o.courier_fee or 0.0 }}, {{ o.collected_amount or 0.0 }}, {{ o.cod or 0.0 }}, '{{ o.courier.name if o.courier else '' }}')"
-                                        title="تعديل تفاصيل التسليم أو المرتجع أو إلغاء التحصيل">
-                                        <i class="fa-solid fa-pen-to-square me-1"></i> تعديل التسليم
-                                    </button>
-                                </td>
+                                <td class="fw-bold text-dark">{{ arch.period_label }}</td>
+                                <td class="text-muted small">{{ arch.reset_at.strftime('%Y-%m-%d %I:%M %p') if arch.reset_at else '-' }}</td>
+                                <td><span class="badge bg-primary px-3 py-1">{{ arch.orders_count }} شحنة</span></td>
+                                <td><span class="badge bg-success fs-6 px-3 py-1">{{ "{:,.2f}".format(arch.profit_amount) }} ج.م</span></td>
                             </tr>
                             {% endfor %}
                         </tbody>
                     </table>
                 </div>
                 {% else %}
-                <div class="text-center py-5 text-muted">
-                    <i class="fa-solid fa-receipt fa-3x mb-3 text-secondary opacity-50"></i>
-                    <p class="mb-0">لا توجد أوردرات مُقفلة مع المناديب حتى الآن.</p>
-                    <small>عند تقفيل حساب أي مندوب ستظهر أرباح الشحن الصافية هنا تلقائياً.</small>
+                <div class="text-center py-4 bg-light rounded border text-muted">
+                    <i class="fa-solid fa-folder-open fa-2x mb-2 opacity-50"></i>
+                    <p class="mb-0 fw-bold">لا توجد دورات شهرية مؤرشفة بعد.</p>
+                    <small>عند الضغط على «تصفير أرباح الشهر» سيتم حفظ عدد الشحنات وإجمالي أرباح الشهر هنا وتصفير الأرقام بالكامل.</small>
                 </div>
                 {% endif %}
             </div>

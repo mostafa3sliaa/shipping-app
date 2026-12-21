@@ -822,11 +822,12 @@ def test_strictly_settled_company_profit(client):
     assert '140.00 ج.م' in html
     assert '510.00' not in html
 
-    # Verify modal exists and shows 7 settled shipments, and does NOT include unsettled orders
+    # Verify modal exists and shows 7 settled shipments count and 140.00 profit (without raw orders table)
     assert 'تفاصيل الأرباح المُحصلة' in html
     assert 'id="profitBreakdownModal"' in html
     modal_part = html[html.find('id="profitBreakdownModal"'):]
-    assert 'TRK-SETTLED-1' in modal_part
+    assert '7 شحنة' in modal_part
+    assert '140.00 ج.م' in modal_part
     assert 'TRK-UNSETTLED-1' not in modal_part
 
 def test_order_settlement_edit_from_profit_modal(client):
@@ -2267,3 +2268,55 @@ def test_courier_advance_transfers_debt_and_capital_conservation(client):
     res_page = client.get(f'/accounting/courier?courier_id={cour_id}')
     assert res_page.status_code == 200
     assert 'رصيد حساب المندوب' in res_page.get_data(as_text=True)
+
+
+def test_monthly_profit_reset_archive_dashboard_cleanup_and_deposit_date_dropdown(client):
+    """
+    Verify:
+    1. Dashboard omits 'إحصائيات المناطق' and 'إحصائيات الشركات'.
+    2. Manual deposit history renders 'depositDateFilter' dropdown with existing dates.
+    3. Resetting profit archives count & profit into ProfitArchive, resets BOTH outside card
+       and inside modal count/profit cleanly to 0, and new orders settled after reset start fresh at 1.
+    """
+    from app import ProfitArchive
+
+    with app.app_context():
+        o1 = Order(tracking_number=f'PR-1-{uuid.uuid4().hex[:6]}', status='تم التوصيل', cod=500.0, shipping_fee=70.0, courier_fee=40.0, courier_settled=True)
+        o2 = Order(tracking_number=f'PR-2-{uuid.uuid4().hex[:6]}', status='تم التوصيل', cod=600.0, shipping_fee=70.0, courier_fee=50.0, courier_settled=True)
+        tx = TreasuryTransaction(amount=200.0, method='كاش', tx_type='إيداع_يدوي', notes='إيداع اختبار تاريخ')
+        db.session.add_all([o1, o2, tx])
+        db.session.commit()
+
+    # Before reset: 2 shipments, profit = (70-40) + (70-50) = 50.00
+    r1 = client.get('/')
+    html1 = r1.get_data(as_text=True)
+    assert 'إحصائيات المناطق' not in html1
+    assert 'إحصائيات الشركات' not in html1
+    assert 'id="depositDateFilter"' in html1
+    assert '2 شحنة' in html1
+    assert '50.00 ج.م' in html1
+
+    # Reset profit for the month
+    r_reset = client.post('/treasury/reset_profit', data={'notes': 'أرباح ديسمبر 2026'}, follow_redirects=True)
+    assert r_reset.status_code == 200
+    html2 = r_reset.get_data(as_text=True)
+    assert '0 شحنة' in html2
+    assert 'أرباح ديسمبر 2026' in html2
+
+    with app.app_context():
+        arch = ProfitArchive.query.first()
+        assert arch is not None
+        assert arch.orders_count == 2
+        assert arch.profit_amount == 50.0
+        assert arch.period_label == 'أرباح ديسمبر 2026'
+
+        # Add a NEW settled order after reset -> current cycle must show 1 shipment & 25.00 profit!
+        o3 = Order(tracking_number=f'PR-3-{uuid.uuid4().hex[:6]}', status='تم التوصيل', cod=400.0, shipping_fee=70.0, courier_fee=45.0, courier_settled=True)
+        db.session.add(o3)
+        db.session.commit()
+
+    r3 = client.get('/')
+    html3 = r3.get_data(as_text=True)
+    assert '1 شحنة' in html3
+    assert '25.00 ج.م' in html3
+

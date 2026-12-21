@@ -110,6 +110,7 @@ class Order(db.Model):
     courier_fee = db.Column(db.Float, nullable=True) # Agreed courier fee
     courier_settled = db.Column(db.Boolean, default=False)
     company_settled = db.Column(db.Boolean, default=False)
+    profit_archived = db.Column(db.Boolean, default=False)
     is_copied = db.Column(db.Boolean, default=False)
     
     company_id = db.Column(db.Integer, db.ForeignKey('company.id'))
@@ -165,6 +166,17 @@ class CourierAccountTx(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     courier = db.relationship('Courier', backref=db.backref('account_txs', lazy=True, cascade='all, delete-orphan'))
+
+
+class ProfitArchive(db.Model):
+    """Stores closed monthly/cycle profit summaries when user clicks Reset Profit."""
+    __tablename__ = 'profit_archive'
+    id = db.Column(db.Integer, primary_key=True)
+    period_label = db.Column(db.String(120), nullable=False)
+    orders_count = db.Column(db.Integer, default=0)
+    profit_amount = db.Column(db.Float, default=0.0)
+    reset_at = db.Column(db.DateTime, default=datetime.now)
+    notes = db.Column(db.String(255), nullable=True)
 
 _ARABIC_TO_ENGLISH_DIGITS = str.maketrans(
     '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹',
@@ -303,9 +315,26 @@ with app.app_context():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
             '''))
+            db.session.execute(text('''
+                CREATE TABLE IF NOT EXISTS profit_archive (
+                    id SERIAL PRIMARY KEY,
+                    period_label VARCHAR(120) NOT NULL,
+                    orders_count INTEGER DEFAULT 0,
+                    profit_amount FLOAT DEFAULT 0.0,
+                    reset_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    notes VARCHAR(255)
+                );
+            '''))
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        if db_url:
+            try:
+                db.session.execute(text('ALTER TABLE "order" ADD COLUMN IF NOT EXISTS profit_archived BOOLEAN DEFAULT FALSE;'))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
 
         if not User.query.filter_by(username='admin').first():
             hashed = generate_password_hash('admin123')
@@ -350,42 +379,52 @@ def logout():
 
 def get_company_profit_data():
     """
-    Calculate collected net shipping profit strictly from settled orders (courier_settled == True).
-    Returns (company_profit, total_earned, total_profit_resets, profit_orders).
+    Calculate collected net shipping profit strictly from unarchived settled orders
+    (courier_settled == True and profit_archived is False/None).
+    Returns (company_profit, total_earned, total_profit_resets, profit_orders_count, profit_archives).
     """
-    settled_orders = Order.query.options(
-        joinedload(Order.courier),
-        joinedload(Order.company)
+    active_settled = db.session.query(
+        Order.status,
+        Order.shipping_fee,
+        Order.courier_fee,
+        Order.collected_amount
     ).filter(
         Order.courier_settled == True,
+        or_(Order.profit_archived == False, Order.profit_archived.is_(None)),
         or_(
             Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']),
             and_(Order.status.in_(['مرتجع', 'مرتجع شركة']), Order.collected_amount > 0)
         )
-    ).order_by(Order.id.desc()).all()
+    ).all()
 
     total_earned = 0.0
-    profit_orders = []
-    for o in settled_orders:
-        ship = o.shipping_fee or 0.0
-        fee = o.courier_fee or 0.0
-        if o.status in ['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
+    for st, ship_v, fee_v, coll_v in active_settled:
+        ship = ship_v or 0.0
+        fee = fee_v or 0.0
+        if st in ['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
             profit = ship - fee
         else:
-            coll = o.collected_amount or ship
+            coll = coll_v or ship
             profit = min(coll, ship) - fee
         total_earned += profit
-        profit_orders.append({
-            'order': o,
-            'profit': profit
-        })
 
-    total_profit_resets = db.session.query(
-        db.func.sum(TreasuryTransaction.amount)
-    ).filter_by(tx_type='تصفير_أرباح').scalar() or 0.0
+    try:
+        profit_archives = ProfitArchive.query.order_by(ProfitArchive.reset_at.desc(), ProfitArchive.id.desc()).all()
+    except Exception:
+        db.session.rollback()
+        profit_archives = []
+
+    # Before the first ProfitArchive reset, preserve legacy تصفير_أرباح offset so existing displayed profit stays exact.
+    # Once a ProfitArchive reset is performed, all prior orders are marked profit_archived=True so current cycle starts clean at 0.
+    if not profit_archives:
+        total_profit_resets = db.session.query(
+            db.func.sum(TreasuryTransaction.amount)
+        ).filter_by(tx_type='تصفير_أرباح').scalar() or 0.0
+    else:
+        total_profit_resets = 0.0
 
     company_profit = max(0.0, total_earned - total_profit_resets)
-    return company_profit, total_earned, total_profit_resets, profit_orders
+    return round(company_profit, 2), round(total_earned, 2), round(total_profit_resets, 2), len(active_settled), profit_archives
 
 def get_companies_overall_debt():
     all_settled_orders = db.session.query(
@@ -688,7 +727,7 @@ def index():
             if st == 'تسليم جزئي / مرتجع':
                 partial_goods += (cod_s - coll_s)
                 
-        company_profit, profit_total_earned, profit_total_resets, profit_orders = get_company_profit_data()
+        company_profit, profit_total_earned, profit_total_resets, profit_orders_count, profit_archives = get_company_profit_data()
 
         total_goods = full_goods + partial_goods
         new_in_warehouse = status_dict.get('مخزن', 0)
@@ -707,21 +746,21 @@ def index():
         
         active_couriers = Courier.query.count()
         
-        region_stats = db.session.query(
-            Order.region,
-            db.func.count(Order.id).label('count'),
-            db.func.sum(Order.cod - Order.shipping_fee).label('net')
-        ).group_by(Order.region).all()
-        
-        company_stats = db.session.query(
-            Company.name,
-            db.func.count(Order.id).label('count'),
-            db.func.sum(Order.cod - Order.shipping_fee).label('net')
-        ).join(Order).group_by(Company.name).all()
+        region_stats = []
+        company_stats = []
         
         deposit_history = TreasuryTransaction.query.filter(
             TreasuryTransaction.tx_type.in_(['إيداع_يدوي', 'مصروفات', 'سحب_محفظة', 'تصفير_أرباح', 'صرف_لشركة', 'تحصيل_من_شركة', 'دفعة_مندوب'])
-        ).order_by(TreasuryTransaction.created_at.desc()).limit(50).all()
+        ).order_by(TreasuryTransaction.created_at.desc()).limit(250).all()
+
+        deposit_dates = []
+        seen_dep_dates = set()
+        for tx in deposit_history:
+            if tx.created_at:
+                d_str = tx.created_at.strftime('%Y-%m-%d')
+                if d_str not in seen_dep_dates:
+                    seen_dep_dates.add(d_str)
+                    deposit_dates.append(d_str)
     else:
         total_orders = 0
         total_goods = 0.0
@@ -734,7 +773,8 @@ def index():
         treasury_cash = 0.0
         treasury_transfer = 0.0
         company_profit = 0.0
-        profit_orders = []
+        profit_orders_count = 0
+        profit_archives = []
         profit_total_earned = 0.0
         profit_total_resets = 0.0
         active_couriers = 0
@@ -747,6 +787,7 @@ def index():
         region_stats = []
         company_stats = []
         deposit_history = []
+        deposit_dates = []
 
     # Orders & Search & Filters
     query = Order.query.options(joinedload(Order.company), joinedload(Order.courier))
@@ -908,7 +949,8 @@ def index():
                            treasury_cash=treasury_cash,
                            treasury_transfer=treasury_transfer,
                            company_profit=company_profit,
-                           profit_orders=profit_orders,
+                           profit_orders_count=profit_orders_count,
+                           profit_archives=profit_archives,
                            profit_total_earned=profit_total_earned,
                            profit_total_resets=profit_total_resets,
                            active_couriers=active_couriers,
@@ -954,6 +996,7 @@ def index():
                            scanned_orders=scanned_orders,
                            scanned_query=scanned_tracking,
                            deposit_history=deposit_history,
+                           deposit_dates=deposit_dates,
                            duplicate_phones=duplicate_phones)
 
 def _extract_order_ids_from_request():
@@ -1966,6 +2009,7 @@ def order_settlement_edit(order_id):
 def reset_db():
     try:
         # Delete all records from all tables
+        db.session.query(ProfitArchive).delete()
         db.session.query(CourierAccountTx).delete()
         db.session.query(CourierSettlementOrder).delete()
         db.session.query(CourierSettlement).delete()
@@ -2280,20 +2324,47 @@ def treasury_withdraw_wallet():
 @login_required
 def treasury_reset_profit():
     try:
-        current_displayed_profit, total_earned, total_reset, _ = get_company_profit_data()
-        notes = request.form.get('notes', 'تصفير أرباح الدورة الحالية').strip()
-        
-        if current_displayed_profit > 0:
+        current_displayed_profit, total_earned, total_reset, orders_count, _ = get_company_profit_data()
+        notes = (request.form.get('notes') or '').strip()
+
+        if current_displayed_profit > 0 or orders_count > 0:
+            arabic_months = {
+                1: 'يناير', 2: 'فبراير', 3: 'مارس', 4: 'أبريل',
+                5: 'مايو', 6: 'يونيو', 7: 'يوليو', 8: 'أغسطس',
+                9: 'سبتمبر', 10: 'أكتوبر', 11: 'نوفمبر', 12: 'ديسمبر'
+            }
+            now = datetime.now()
+            default_label = f"{arabic_months.get(now.month, now.month)} {now.year}"
+            period_label = notes or default_label
+
+            # 1. Save monthly/cycle summary into ProfitArchive
+            archive = ProfitArchive(
+                period_label=period_label[:120],
+                orders_count=orders_count,
+                profit_amount=current_displayed_profit,
+                reset_at=now,
+                notes=notes or f'تصفير أرباح {default_label} ({orders_count} شحنة)'
+            )
+            db.session.add(archive)
+
+            # 2. Record audit entry in TreasuryTransaction (method='أرباح' does NOT affect cash/wallet)
             tx = TreasuryTransaction(
                 amount=current_displayed_profit,
                 method='أرباح',
                 tx_type='تصفير_أرباح',
                 entity_id=None,
-                notes=notes or 'تصفير أرباح الدورة الحالية'
+                notes=f'{period_label} ({orders_count} شحنة)'[:200]
             )
             db.session.add(tx)
+
+            # 3. Archive all currently settled orders so current cycle count & profit reset cleanly to 0!
+            Order.query.filter(
+                Order.courier_settled == True,
+                or_(Order.profit_archived == False, Order.profit_archived.is_(None))
+            ).update({Order.profit_archived: True}, synchronize_session=False)
+
             db.session.commit()
-            flash(f'تم تصفير الأرباح المحصلة بقيمة ({current_displayed_profit:,.2f} ج.م) بنجاح دون أي مساس برصيد الخزينة!', 'success')
+            flash(f'تم تصفير وحفظ أرباح الدورة ({period_label}): {orders_count} شحنة بأرباح {current_displayed_profit:,.2f} ج.م بنجاح! وبدأ العداد من صفر.', 'success')
         else:
             flash('الأرباح مصفرة بالفعل.', 'info')
     except Exception as e:
