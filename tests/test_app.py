@@ -2123,3 +2123,147 @@ def test_excel_arabic_filter_filename_and_partial_company_return(client):
     cd2 = unquote(res_xl2.headers.get('Content-Disposition', ''))
     assert 'مع المندوب' in cd2
     assert 'على' in cd2
+
+
+def test_courier_advance_transfers_debt_and_capital_conservation(client):
+    """
+    Full double-entry verification of:
+    1. Courier advance transfer (+500 wallet before settlement):
+       - Wallet increases +500
+       - total_courier_advances = 500 (subtracted from total_capital -> ZERO capital inflation!)
+    2. Settlement after advance (orders net = 1500, advance = 500, cash paid = 1000):
+       - Cash increases +1000 (total treasury = 1500, no double counting!)
+       - Courier balance becomes 0, total_courier_advances becomes 0
+       - Capital remains completely conserved!
+    3. Settlement with unpaid shortage (orders net = 1000, actual cash = 900 -> 100 debt):
+       - Cash increases ONLY +900
+       - Courier balance becomes -100, total_courier_debts = 100 (added to total_capital!)
+    4. Later debt repayment (+100 cash):
+       - Cash increases +100, courier balance becomes 0, total_courier_debts = 0!
+    5. Deleting a mistaken advance payment reverses both TreasuryTransaction and CourierAccountTx!
+    """
+    from app import CourierAccountTx, get_courier_balance, get_courier_balances_summary
+
+    with app.app_context():
+        comp = Company(name=f'شركة رأس المال {uuid.uuid4().hex[:4]}')
+        cour = Courier(name=f'مندوب تحويلات {uuid.uuid4().hex[:4]}')
+        db.session.add_all([comp, cour])
+        db.session.flush()
+
+        # Order 1: COD 1570, shipping 70, goods = 1500 (assigned to courier)
+        o1 = Order(
+            tracking_number=f'ADV-1-{uuid.uuid4().hex[:6]}',
+            company_id=comp.id, courier_id=cour.id, status='مع المندوب',
+            cod=1570.0, shipping_fee=70.0
+        )
+        db.session.add(o1)
+        db.session.commit()
+        cour_id, o1_id, comp_id = cour.id, o1.id, comp.id
+
+    # Before advance: total_goods = 1500, treasury = 0 -> total_capital = 1500
+    res0 = client.get('/')
+    assert res0.status_code == 200
+    assert '1,500.00 ج.م' in res0.get_data(as_text=True)
+
+    # 1. Courier sends 500 advance transfer (wallet) BEFORE settlement
+    res_adv = client.post(f'/accounting/courier/{cour_id}/payment', data={
+        'amount': '500',
+        'method': 'تحويل',
+        'notes': 'تحويل فودافون كاش مقدم'
+    }, follow_redirects=True)
+    assert res_adv.status_code == 200
+
+    with app.app_context():
+        assert get_courier_balance(cour_id) == 500.0
+        adv_sum, debt_sum, _, _ = get_courier_balances_summary()
+        assert adv_sum == 500.0
+        assert debt_sum == 0.0
+        wallet = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='تحويل').scalar() or 0.0
+        assert wallet == 500.0
+
+    # Dashboard MUST show 'تحويلات سابقة (مناديب)' = 500.00 AND total_capital STILL 1,500.00 (NOT 2,000.00!)
+    res1 = client.get('/')
+    html1 = res1.get_data(as_text=True)
+    assert 'تحويلات سابقة (مناديب)' in html1
+    assert '500.00 ج.م' in html1
+    assert '1,500.00 ج.م' in html1
+    assert '2,000.00 ج.م' not in html1
+
+    # 2. Settle o1: collected = 1570, courier_fee = 70 -> net = 1500. With 500 advance -> pays 1000 cash!
+    res_settle1 = client.post(f'/accounting/courier?courier_id={cour_id}', data={
+        'action': 'settle',
+        f'status_{o1_id}': 'تم التوصيل',
+        f'collected_{o1_id}': '1570',
+        f'courier_fee_{o1_id}': '70',
+        'transfers': '0',
+        'actual_cash_received': '1000'
+    }, follow_redirects=True)
+    assert res_settle1.status_code == 200
+
+    with app.app_context():
+        assert get_courier_balance(cour_id) == 0.0
+        adv_sum, debt_sum, _, _ = get_courier_balances_summary()
+        assert adv_sum == 0.0
+        assert debt_sum == 0.0
+        cash = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='كاش').scalar() or 0.0
+        wallet = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='تحويل').scalar() or 0.0
+        assert cash == 1000.0
+        assert wallet == 500.0
+
+    # 3. Now add o2 (COD 1070, shipping 70, fee 70 -> net 1000) and courier pays only 900 cash (owes 100 debt)
+    with app.app_context():
+        o2 = Order(
+            tracking_number=f'DEBT-2-{uuid.uuid4().hex[:6]}',
+            company_id=comp_id, courier_id=cour_id, status='مع المندوب',
+            cod=1070.0, shipping_fee=70.0
+        )
+        db.session.add(o2)
+        db.session.commit()
+        o2_id = o2.id
+
+    res_settle2 = client.post(f'/accounting/courier?courier_id={cour_id}', data={
+        'action': 'settle',
+        f'status_{o2_id}': 'تم التوصيل',
+        f'collected_{o2_id}': '1070',
+        f'courier_fee_{o2_id}': '70',
+        'transfers': '0',
+        'actual_cash_received': '900'
+    }, follow_redirects=True)
+    assert res_settle2.status_code == 200
+
+    with app.app_context():
+        assert get_courier_balance(cour_id) == -100.0
+        adv_sum, debt_sum, _, _ = get_courier_balances_summary()
+        assert adv_sum == 0.0
+        assert debt_sum == 100.0
+        cash = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='كاش').scalar() or 0.0
+        assert cash == 1900.0  # 1000 + 900 (NOT 2000!)
+
+    # 4. Courier repays the 100 debt in cash
+    res_repay = client.post(f'/accounting/courier/{cour_id}/payment', data={
+        'amount': '100',
+        'method': 'كاش',
+        'notes': 'سداد الباقي'
+    }, follow_redirects=True)
+    assert res_repay.status_code == 200
+
+    with app.app_context():
+        assert get_courier_balance(cour_id) == 0.0
+        cash = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='كاش').scalar() or 0.0
+        assert cash == 2000.0  # Now 1000 + 900 + 100!
+
+        # 5. Test deleting a mistaken payment reverses both tables
+        mistaken_tx = CourierAccountTx.query.filter_by(courier_id=cour_id, tx_type='دفعة_مندوب').order_by(CourierAccountTx.id.desc()).first()
+        tx_id_to_del = mistaken_tx.id
+
+    res_del_pay = client.post(f'/accounting/courier/payment/{tx_id_to_del}/delete', follow_redirects=True)
+    assert res_del_pay.status_code == 200
+    with app.app_context():
+        assert get_courier_balance(cour_id) == -100.0
+        cash = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='كاش').scalar() or 0.0
+        assert cash == 1900.0
+
+    # Verify bulk status selector renders on courier accounting page
+    res_page = client.get(f'/accounting/courier?courier_id={cour_id}')
+    assert res_page.status_code == 200
+    assert 'رصيد حساب المندوب' in res_page.get_data(as_text=True)

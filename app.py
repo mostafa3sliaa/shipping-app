@@ -141,10 +141,30 @@ class TreasuryTransaction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     amount = db.Column(db.Float, default=0.0)
     method = db.Column(db.String(50)) # كاش or تحويل
-    tx_type = db.Column(db.String(50)) # تحصيل_من_مندوب, صرف_لشركة, مصروفات
+    tx_type = db.Column(db.String(50)) # تحصيل_من_مندوب, صرف_لشركة, مصروفات, دفعة_مندوب
     entity_id = db.Column(db.Integer) # courier_id or company_id
     notes = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=datetime.now)
+
+
+class CourierAccountTx(db.Model):
+    """
+    Running ledger for courier advance transfers/payments (+) and settlement usages / unpaid shortages (-).
+    Sum > 0 => Courier has paid advance credit (تحويلات سابقة - subtracted from capital until settled).
+    Sum < 0 => Courier owes remaining debt (مديونية على المندوب - added to capital until repaid).
+    """
+    __tablename__ = 'courier_account_tx'
+    id = db.Column(db.Integer, primary_key=True)
+    courier_id = db.Column(db.Integer, db.ForeignKey('courier.id', ondelete='CASCADE'), nullable=False)
+    amount = db.Column(db.Float, default=0.0)
+    method = db.Column(db.String(50), default='تحويل')
+    tx_type = db.Column(db.String(50), default='دفعة_مندوب')
+    settlement_id = db.Column(db.Integer, db.ForeignKey('courier_settlement.id', ondelete='SET NULL'), nullable=True)
+    treasury_tx_id = db.Column(db.Integer, db.ForeignKey('treasury_transaction.id', ondelete='SET NULL'), nullable=True)
+    notes = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    courier = db.relationship('Courier', backref=db.backref('account_txs', lazy=True, cascade='all, delete-orphan'))
 
 _ARABIC_TO_ENGLISH_DIGITS = str.maketrans(
     '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹',
@@ -270,6 +290,19 @@ with app.app_context():
                     cod FLOAT DEFAULT 0.0
                 );
             '''))
+            db.session.execute(text('''
+                CREATE TABLE IF NOT EXISTS courier_account_tx (
+                    id SERIAL PRIMARY KEY,
+                    courier_id INTEGER NOT NULL REFERENCES courier(id) ON DELETE CASCADE,
+                    amount FLOAT DEFAULT 0.0,
+                    method VARCHAR(50) DEFAULT 'تحويل',
+                    tx_type VARCHAR(50) DEFAULT 'دفعة_مندوب',
+                    settlement_id INTEGER REFERENCES courier_settlement(id) ON DELETE SET NULL,
+                    treasury_tx_id INTEGER REFERENCES treasury_transaction(id) ON DELETE SET NULL,
+                    notes VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            '''))
             db.session.commit()
         except Exception:
             db.session.rollback()
@@ -378,6 +411,52 @@ def get_companies_overall_debt():
     total_owed = all_settled_orders + manual_credits - manual_debits
     net_paid = payouts - collections
     return total_owed - net_paid
+
+
+def get_courier_balance(courier_id):
+    if not courier_id:
+        return 0.0
+    try:
+        val = db.session.query(db.func.sum(CourierAccountTx.amount)).filter_by(courier_id=courier_id).scalar()
+        return round(float(val or 0.0), 2)
+    except Exception:
+        db.session.rollback()
+        return 0.0
+
+
+def get_courier_balances_summary():
+    """
+    Returns (total_courier_advances, total_courier_debts, advance_list, debt_list)
+    - total_courier_advances: sum of positive courier balances (تحويلات سابقة - subtracted from capital)
+    - total_courier_debts: sum of abs(negative courier balances) (مديونيات على المناديب - added to capital)
+    """
+    try:
+        rows = db.session.query(
+            Courier.id,
+            Courier.name,
+            db.func.sum(CourierAccountTx.amount)
+        ).join(CourierAccountTx, Courier.id == CourierAccountTx.courier_id)\
+         .group_by(Courier.id, Courier.name).all()
+    except Exception:
+        db.session.rollback()
+        return 0.0, 0.0, [], []
+
+    total_advances = 0.0
+    total_debts = 0.0
+    advance_list = []
+    debt_list = []
+    for cid, cname, bal in rows:
+        b = round(float(bal or 0.0), 2)
+        if b > 0.005:
+            total_advances += b
+            advance_list.append({'id': cid, 'name': cname, 'amount': b})
+        elif b < -0.005:
+            debt_amt = abs(b)
+            total_debts += debt_amt
+            debt_list.append({'id': cid, 'name': cname, 'amount': debt_amt})
+    advance_list.sort(key=lambda x: x['amount'], reverse=True)
+    debt_list.sort(key=lambda x: x['amount'], reverse=True)
+    return round(total_advances, 2), round(total_debts, 2), advance_list, debt_list
 
 def _parse_multi_param(args_source, *keys):
     items = []
@@ -623,7 +702,8 @@ def index():
         treasury_cash = treasury_dict.get('كاش', 0.0)
         treasury_transfer = treasury_dict.get('تحويل', 0.0)
         total_companies_debt = get_companies_overall_debt()
-        total_capital = (treasury_cash + treasury_transfer + total_goods) - total_companies_debt
+        total_courier_advances, total_courier_debts, courier_advance_list, courier_debt_list = get_courier_balances_summary()
+        total_capital = (treasury_cash + treasury_transfer + total_goods + total_courier_debts) - total_companies_debt - total_courier_advances
         
         active_couriers = Courier.query.count()
         
@@ -640,12 +720,16 @@ def index():
         ).join(Order).group_by(Company.name).all()
         
         deposit_history = TreasuryTransaction.query.filter(
-            TreasuryTransaction.tx_type.in_(['إيداع_يدوي', 'مصروفات', 'سحب_محفظة', 'تصفير_أرباح', 'صرف_لشركة', 'تحصيل_من_شركة'])
+            TreasuryTransaction.tx_type.in_(['إيداع_يدوي', 'مصروفات', 'سحب_محفظة', 'تصفير_أرباح', 'صرف_لشركة', 'تحصيل_من_شركة', 'دفعة_مندوب'])
         ).order_by(TreasuryTransaction.created_at.desc()).limit(50).all()
     else:
         total_orders = 0
         total_goods = 0.0
         total_companies_debt = 0.0
+        total_courier_advances = 0.0
+        total_courier_debts = 0.0
+        courier_advance_list = []
+        courier_debt_list = []
         total_capital = 0.0
         treasury_cash = 0.0
         treasury_transfer = 0.0
@@ -817,6 +901,10 @@ def index():
                            total_goods=total_goods,
                            total_capital=total_capital,
                            total_companies_debt=total_companies_debt,
+                           total_courier_advances=total_courier_advances,
+                           total_courier_debts=total_courier_debts,
+                           courier_advance_list=courier_advance_list,
+                           courier_debt_list=courier_debt_list,
                            treasury_cash=treasury_cash,
                            treasury_transfer=treasury_transfer,
                            company_profit=company_profit,
@@ -1878,6 +1966,9 @@ def order_settlement_edit(order_id):
 def reset_db():
     try:
         # Delete all records from all tables
+        db.session.query(CourierAccountTx).delete()
+        db.session.query(CourierSettlementOrder).delete()
+        db.session.query(CourierSettlement).delete()
         db.session.query(TreasuryTransaction).delete()
         db.session.query(Order).delete()
         db.session.query(Courier).delete()
@@ -2303,6 +2394,8 @@ def courier_accounting():
     total_commission = 0.0
     transfers = 0.0
     net_cash = 0.0
+    courier_balance = 0.0
+    courier_account_txs = []
     
     settlements = []
     available_months = []
@@ -2392,7 +2485,30 @@ def courier_accounting():
                             
                     if settled_count > 0:
                         net_cash_settled = batch_collected - batch_fee
-                        final_cash = net_cash_settled - transfers
+                        courier_prev_balance = get_courier_balance(selected_courier.id)
+                        expected_cash = round(net_cash_settled - transfers - courier_prev_balance, 2)
+
+                        actual_cash_raw = (request.form.get('actual_cash_received') or '').strip()
+                        if actual_cash_raw != '':
+                            try:
+                                actual_cash = round(float(actual_cash_raw), 2)
+                            except ValueError:
+                                actual_cash = expected_cash
+                        else:
+                            actual_cash = expected_cash
+
+                        balance_delta = round((transfers + actual_cash) - net_cash_settled, 2)
+                        new_courier_balance = round(courier_prev_balance + balance_delta, 2)
+
+                        note_parts = [f'تقفيل شيت مندوب ({settled_count} أوردر)']
+                        if courier_prev_balance > 0:
+                            note_parts.append(f'خصم تحويل سابق {courier_prev_balance:,.0f}')
+                        elif courier_prev_balance < 0:
+                            note_parts.append(f'شامل مديونية سابقة {abs(courier_prev_balance):,.0f}')
+                        if new_courier_balance < 0:
+                            note_parts.append(f'متبقي على المندوب {abs(new_courier_balance):,.0f}')
+                        elif new_courier_balance > 0:
+                            note_parts.append(f'رصيد متبقي للمندوب {new_courier_balance:,.0f}')
 
                         settlement = CourierSettlement(
                             courier_id=selected_courier.id,
@@ -2404,8 +2520,8 @@ def courier_accounting():
                             courier_commission=batch_fee,
                             company_profit=batch_profit,
                             transfers=transfers,
-                            net_cash=final_cash,
-                            notes=f'تقفيل شيت مندوب ({settled_count} أوردر)'
+                            net_cash=actual_cash,
+                            notes=' | '.join(note_parts)[:250]
                         )
                         db.session.add(settlement)
                         db.session.flush()
@@ -2423,21 +2539,59 @@ def courier_accounting():
                             )
                             db.session.add(s_item)
                         
-                        # Add treasury transactions automatically!
+                        # Add treasury transactions strictly for money moving NOW (zero double-counting!)
                         if transfers > 0:
                             tx1 = TreasuryTransaction(amount=transfers, method='تحويل', tx_type='تحصيل_من_مندوب', entity_id=selected_courier.id, notes=f'تقفيل شيت مندوب ({settled_count} أوردر) - تسوية #{settlement.id}')
                             db.session.add(tx1)
-                        if final_cash > 0:
-                            tx2 = TreasuryTransaction(amount=final_cash, method='كاش', tx_type='تحصيل_من_مندوب', entity_id=selected_courier.id, notes=f'تقفيل شيت مندوب ({settled_count} أوردر) - تسوية #{settlement.id}')
+                        if actual_cash > 0:
+                            tx2 = TreasuryTransaction(amount=actual_cash, method='كاش', tx_type='تحصيل_من_مندوب', entity_id=selected_courier.id, notes=f'تقفيل شيت مندوب ({settled_count} أوردر) - تسوية #{settlement.id}')
                             db.session.add(tx2)
-                        elif final_cash < 0:
-                            tx2 = TreasuryTransaction(amount=final_cash, method='كاش', tx_type='صرف_لمندوب', entity_id=selected_courier.id, notes=f'صرف للمندوب عند تقفيل الشيت ({settled_count} أوردر) - تسوية #{settlement.id}')
+                        elif actual_cash < 0:
+                            tx2 = TreasuryTransaction(amount=actual_cash, method='كاش', tx_type='صرف_لمندوب', entity_id=selected_courier.id, notes=f'صرف للمندوب عند تقفيل الشيت ({settled_count} أوردر) - تسوية #{settlement.id}')
                             db.session.add(tx2)
+
+                        # Update courier account ledger if advance used, debt created, or debt cleared
+                        if abs(balance_delta) >= 0.01:
+                            if balance_delta < 0:
+                                if courier_prev_balance > 0 and abs(balance_delta) <= courier_prev_balance + 0.01:
+                                    l_type = 'تطبيق_تقفيل'
+                                    l_note = f'خصم تحويل/دفعة سابقة في تسوية #{settlement.id}'
+                                else:
+                                    l_type = 'عجز_تقفيل'
+                                    l_note = f'متبقي على المندوب / تسوية رصيد في تسوية #{settlement.id}'
+                            else:
+                                if courier_prev_balance < 0:
+                                    l_type = 'سداد_مع_تقفيل'
+                                    l_note = f'سداد مديونية سابقة ضمن تسوية #{settlement.id}'
+                                else:
+                                    l_type = 'فائض_تقفيل'
+                                    l_note = f'زيادة مدفوعة في تسوية #{settlement.id}'
+                            db.session.add(CourierAccountTx(
+                                courier_id=selected_courier.id,
+                                amount=balance_delta,
+                                method='تسوية',
+                                tx_type=l_type,
+                                settlement_id=settlement.id,
+                                notes=l_note
+                            ))
                             
                         db.session.commit()
                         
-                        flash(f'تم تقفيل {settled_count} أوردر بنجاح! وحفظ شريط التسوية بالسجل.', 'success')
+                        msg = f'تم تقفيل {settled_count} أوردر بنجاح!'
+                        if new_courier_balance < 0:
+                            msg += f' (تم ترحيل متبقي على المندوب: {abs(new_courier_balance):,.2f} ج.م)'
+                        elif new_courier_balance > 0:
+                            msg += f' (يتبقى للمندوب رصيد مدفوع مقدماً: {new_courier_balance:,.2f} ج.م)'
+                        flash(msg, 'success')
                         return redirect(url_for('courier_accounting', courier_id=selected_courier.id, subtab='history'))
+
+            courier_balance = get_courier_balance(selected_courier.id)
+            try:
+                courier_account_txs = CourierAccountTx.query.filter_by(courier_id=selected_courier.id)\
+                    .order_by(CourierAccountTx.created_at.desc(), CourierAccountTx.id.desc()).limit(30).all()
+            except Exception:
+                db.session.rollback()
+                courier_account_txs = []
 
             # Fetch all historical settlements of this courier
             all_settlements = CourierSettlement.query.filter_by(courier_id=selected_courier.id).order_by(CourierSettlement.settled_at.desc()).all()
@@ -2492,8 +2646,85 @@ def courier_accounting():
         available_months=available_months,
         selected_month=selected_month,
         stats=stats,
-        active_tab=active_tab
+        active_tab=active_tab,
+        courier_balance=courier_balance,
+        courier_account_txs=courier_account_txs
     )
+
+
+@app.route('/accounting/courier/<int:courier_id>/payment', methods=['POST'])
+@login_required
+def courier_record_payment(courier_id):
+    courier = db.session.get(Courier, courier_id)
+    if not courier:
+        flash('المندوب غير موجود.', 'danger')
+        return redirect(url_for('courier_accounting'))
+
+    try:
+        amount = round(float(request.form.get('amount', 0) or 0), 2)
+    except ValueError:
+        amount = 0.0
+
+    method = (request.form.get('method') or 'تحويل').strip()
+    if method not in ['كاش', 'تحويل']:
+        method = 'تحويل'
+    notes = (request.form.get('notes') or '').strip()
+
+    if amount <= 0:
+        flash('يرجى إدخال مبلغ صحيح أكبر من صفر.', 'danger')
+        return redirect(url_for('courier_accounting', courier_id=courier_id))
+
+    prev_bal = get_courier_balance(courier_id)
+    label = 'سداد مديونية من المندوب' if prev_bal < 0 else 'تحويل / دفعة مقدمة من المندوب'
+    full_note = f'{label} {courier.name}' + (f' - {notes}' if notes else '')
+
+    t_tx = TreasuryTransaction(
+        amount=amount,
+        method=method,
+        tx_type='دفعة_مندوب',
+        entity_id=courier_id,
+        notes=full_note[:200]
+    )
+    db.session.add(t_tx)
+    db.session.flush()
+
+    c_tx = CourierAccountTx(
+        courier_id=courier_id,
+        amount=amount,
+        method=method,
+        tx_type='دفعة_مندوب',
+        treasury_tx_id=t_tx.id,
+        notes=notes or label
+    )
+    db.session.add(c_tx)
+    db.session.commit()
+
+    method_txt = 'المحفظة (تحويل)' if method == 'تحويل' else 'الخزينة (كاش)'
+    flash(f'تم تسجيل دفعة بمبلغ {amount:,.2f} ج.م من المندوب {courier.name} وإضافتها في {method_txt} بنجاح!', 'success')
+    return redirect(url_for('courier_accounting', courier_id=courier_id))
+
+
+@app.route('/accounting/courier/payment/<int:tx_id>/delete', methods=['POST'])
+@login_required
+def courier_delete_payment(tx_id):
+    c_tx = db.session.get(CourierAccountTx, tx_id)
+    if not c_tx:
+        flash('العملية غير موجودة.', 'warning')
+        return redirect(url_for('courier_accounting'))
+
+    courier_id = c_tx.courier_id
+    if c_tx.tx_type != 'دفعة_مندوب':
+        flash('لا يمكن حذف حركات التسوية التلقائية من هنا.', 'warning')
+        return redirect(url_for('courier_accounting', courier_id=courier_id))
+
+    if c_tx.treasury_tx_id:
+        t_tx = db.session.get(TreasuryTransaction, c_tx.treasury_tx_id)
+        if t_tx:
+            db.session.delete(t_tx)
+    db.session.delete(c_tx)
+    db.session.commit()
+    flash('تم إلغاء الدفعة وعكس أثرها من الخزينة/المحفظة ورصيد المندوب بنجاح.', 'success')
+    return redirect(url_for('courier_accounting', courier_id=courier_id))
 
 @app.route('/api/courier_settlement/<int:settlement_id>')
 def api_courier_settlement(settlement_id):

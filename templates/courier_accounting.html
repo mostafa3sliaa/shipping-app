@@ -127,23 +127,146 @@
             <div class="tab-content" id="courierSubTabsContent">
                 <!-- TAB 1: حساب المندوب (العهدة المفتوحة للتقفيل) -->
                 <div class="tab-pane fade {% if active_tab != 'history' %}show active{% endif %}" id="courier-account" role="tabpanel" aria-labelledby="courier-account-tab">
+                    <!-- Courier Advance Payment / Debt Balance Panel -->
+                    <div class="card border-0 shadow-sm mb-4 {% if courier_balance > 0 %}border-start border-4 border-success{% elif courier_balance < 0 %}border-start border-4 border-danger{% else %}border-start border-4 border-secondary{% endif %} bg-light">
+                        <div class="card-body p-3">
+                            <div class="row g-3 align-items-center">
+                                <div class="col-lg-4">
+                                    <div class="small text-muted fw-bold mb-1">
+                                        <i class="fa-solid fa-scale-balanced me-1"></i> رصيد حساب المندوب ({{ selected_courier.name }}):
+                                    </div>
+                                    {% if courier_balance > 0 %}
+                                        <div class="fs-5 fw-bold text-success">
+                                            <i class="fa-solid fa-arrow-down-short-wide me-1"></i> تحويلات / دفعات سابقة: {{ "{:,.2f}".format(courier_balance) }} ج.م
+                                        </div>
+                                        <small class="text-success fw-bold" style="font-size: 0.75rem;">سيتم خصمها تلقائياً عند التقفيل (مخصومة من رأس المال)</small>
+                                    {% elif courier_balance < 0 %}
+                                        <div class="fs-5 fw-bold text-danger">
+                                            <i class="fa-solid fa-triangle-exclamation me-1"></i> عليه متأخر (مديونية): {{ "{:,.2f}".format(courier_balance|abs) }} ج.م
+                                        </div>
+                                        <small class="text-danger fw-bold" style="font-size: 0.75rem;">سجّل سدادها هنا أو ستُضاف تلقائياً على التقفيل القادم</small>
+                                    {% else %}
+                                        <div class="fs-5 fw-bold text-secondary">
+                                            <i class="fa-solid fa-check-circle me-1"></i> 0.00 ج.م (الحساب متزن)
+                                        </div>
+                                        <small class="text-muted" style="font-size: 0.75rem;">يمكنك تسجيل أي تحويل أو دفعة مقدم قبل التقفيل من هنا</small>
+                                    {% endif %}
+                                </div>
+                                <div class="col-lg-8">
+                                    <form method="POST" action="{{ url_for('courier_record_payment', courier_id=selected_courier.id) }}" class="row g-2 align-items-end" data-turbo="false">
+                                        <div class="col-sm-3">
+                                            <label class="form-label small fw-bold text-muted mb-1">المبلغ (ج.م)</label>
+                                            <input type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm fw-bold border-primary" placeholder="مثال: 500" required>
+                                        </div>
+                                        <div class="col-sm-3">
+                                            <label class="form-label small fw-bold text-muted mb-1">طريقة الاستلام</label>
+                                            <select name="method" class="form-select form-select-sm fw-bold border-primary">
+                                                <option value="تحويل">محفظة (تحويل)</option>
+                                                <option value="كاش">خزينة (كاش)</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-sm-3">
+                                            <label class="form-label small fw-bold text-muted mb-1">ملاحظة (اختياري)</label>
+                                            <input type="text" name="notes" class="form-control form-control-sm" placeholder="تحويل / سداد باقي...">
+                                        </div>
+                                        <div class="col-sm-3">
+                                            <button type="submit" class="btn btn-sm btn-success fw-bold w-100">
+                                                <i class="fa-solid fa-plus me-1"></i> تسجيل الدفعة
+                                            </button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+                            {% if courier_account_txs %}
+                            <div class="mt-3 pt-2 border-top">
+                                <a class="small fw-bold text-decoration-none text-primary" data-bs-toggle="collapse" href="#courierAccountHistoryCollapse" role="button" aria-expanded="false">
+                                    <i class="fa-solid fa-clock-rotate-left me-1"></i> عرض سجل الدفعات والتحويلات السابقة لهذا المندوب ({{ courier_account_txs|length }})
+                                </a>
+                                <div class="collapse mt-2" id="courierAccountHistoryCollapse">
+                                    <div class="table-responsive" style="max-height: 200px; overflow-y: auto;">
+                                        <table class="table table-sm table-bordered bg-white mb-0 small text-center align-middle">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th>التاريخ</th>
+                                                    <th>النوع</th>
+                                                    <th>المبلغ</th>
+                                                    <th>الطريقة</th>
+                                                    <th>ملاحظات</th>
+                                                    <th>إجراء</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for ctx in courier_account_txs %}
+                                                <tr>
+                                                    <td class="text-muted">{{ ctx.created_at.strftime('%Y-%m-%d %H:%M') if ctx.created_at else '' }}</td>
+                                                    <td>
+                                                        {% if ctx.tx_type == 'دفعة_مندوب' %}
+                                                            <span class="badge bg-success">دفعة / تحويل</span>
+                                                        {% elif ctx.tx_type == 'تطبيق_تقفيل' %}
+                                                            <span class="badge bg-info text-dark">خصم بالتقفيل</span>
+                                                        {% elif ctx.tx_type == 'عجز_تقفيل' %}
+                                                            <span class="badge bg-danger">متبقي عليه</span>
+                                                        {% else %}
+                                                            <span class="badge bg-secondary">{{ ctx.tx_type }}</span>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td class="fw-bold {{ 'text-success' if ctx.amount > 0 else 'text-danger' }}">
+                                                        {{ '+' if ctx.amount > 0 else '' }}{{ "{:,.2f}".format(ctx.amount) }} ج.م
+                                                    </td>
+                                                    <td>{{ ctx.method }}</td>
+                                                    <td class="text-start">{{ ctx.notes or '-' }}</td>
+                                                    <td>
+                                                        {% if ctx.tx_type == 'دفعة_مندوب' %}
+                                                        <form method="POST" action="{{ url_for('courier_delete_payment', tx_id=ctx.id) }}" class="d-inline" data-turbo="false" onsubmit="return confirm('هل تريد إلغاء هذه الدفعة وعكسها من الخزينة ورصيد المندوب؟');">
+                                                            <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" title="إلغاء الدفعة">
+                                                                <i class="fa-solid fa-trash"></i>
+                                                            </button>
+                                                        </form>
+                                                        {% else %}
+                                                        <span class="text-muted">—</span>
+                                                        {% endif %}
+                                                    </td>
+                                                </tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+
                     {% if orders %}
                         <form method="POST" action="{{ url_for('courier_accounting', courier_id=selected_courier.id) }}" id="accountingForm" data-turbo="false">
                             <input type="hidden" name="action" value="settle">
                             
-                            <div class="row mb-3 align-items-center">
-                                <div class="col-md-5">
+                            <div class="row mb-3 align-items-center g-2">
+                                <div class="col-xl-3 col-lg-12">
                                     <h5 class="fw-bold mb-0 text-primary">
                                         <i class="fa-solid fa-clipboard-list me-2"></i> أوردرات العهدة المفتوحة ({{ orders|length }} أوردر)
                                     </h5>
                                 </div>
-                                <div class="col-md-7 text-end">
-                                    <a href="{{ url_for('export_courier_excel', courier_id=selected_courier.id) }}" class="btn btn-sm btn-outline-success fw-bold me-1" data-turbo="false"><i class="fa-solid fa-file-excel"></i> إكسيل</a>
-                                    <button type="button" class="btn btn-sm btn-outline-success fw-bold me-3" onclick="copyWhatsAppMessage()"><i class="fa-brands fa-whatsapp"></i> واتس</button>
+                                <div class="col-xl-9 col-lg-12 d-flex flex-wrap gap-2 justify-content-xl-end align-items-center">
+                                    <a href="{{ url_for('export_courier_excel', courier_id=selected_courier.id) }}" class="btn btn-sm btn-outline-success fw-bold" data-turbo="false"><i class="fa-solid fa-file-excel"></i> إكسيل</a>
+                                    <button type="button" class="btn btn-sm btn-outline-success fw-bold" onclick="copyWhatsAppMessage()"><i class="fa-brands fa-whatsapp"></i> واتس</button>
                                     
-                                    <div class="d-inline-flex align-items-center bg-white border border-primary p-2 rounded shadow-sm">
-                                        <label class="fw-bold me-2 text-primary mb-0">توحيد عمولة المندوب:</label>
-                                        <div class="input-group input-group-sm" style="width: 150px;">
+                                    <div class="d-inline-flex align-items-center bg-white border border-warning p-1 px-2 rounded shadow-sm">
+                                        <label class="fw-bold me-1 text-dark mb-0 small text-nowrap">توحيد الحالة:</label>
+                                        <select id="bulkStatusSelect" class="form-select form-select-sm fw-bold me-1" style="width: 175px;">
+                                            <option value="">-- اختر حالة للكل --</option>
+                                            <option value="تم التوصيل">تم التوصيل (الكل)</option>
+                                            <option value="مع المندوب">لم يُسلم بعد (مع المندوب)</option>
+                                            <option value="مرتجع_مخزن">مرتجع للمخزن</option>
+                                            <option value="مرتجع">مرتجع نهائي (بدون رسوم)</option>
+                                            <option value="مرتجع بشحن">مرتجع (بتحصيل شحن)</option>
+                                        </select>
+                                        <button type="button" class="btn btn-sm btn-warning fw-bold" onclick="applyBulkStatus()">تطبيق</button>
+                                    </div>
+
+                                    <div class="d-inline-flex align-items-center bg-white border border-primary p-1 px-2 rounded shadow-sm">
+                                        <label class="fw-bold me-1 text-primary mb-0 small text-nowrap">توحيد العمولة:</label>
+                                        <div class="input-group input-group-sm" style="width: 135px;">
                                             <input type="number" id="bulkFeeInput" class="form-control fw-bold" placeholder="مثال: 40">
                                             <button type="button" class="btn btn-primary fw-bold" onclick="applyBulkFee()">تطبيق</button>
                                         </div>
@@ -220,25 +343,51 @@
                                                 <span class="text-primary fw-bold">- <span id="totalFee">0.00</span> ج.م</span>
                                             </div>
                                             <hr>
-                                            <div class="d-flex justify-content-between mb-3 fs-5">
-                                                <span class="fw-bold">الصافي المطلوب من المندوب:</span>
+                                            <div class="d-flex justify-content-between mb-2 fs-5">
+                                                <span class="fw-bold">صافي الأوردرات:</span>
                                                 <span class="text-danger fw-bold"><span id="netCash">0.00</span> ج.م</span>
                                             </div>
 
+                                            {% if courier_balance > 0 %}
+                                            <div class="d-flex justify-content-between mb-2 text-success fw-bold small bg-success bg-opacity-10 p-2 rounded">
+                                                <span><i class="fa-solid fa-money-bill-transfer me-1"></i> يُخصم تحويلات / دفعات سابقة:</span>
+                                                <span>- {{ "{:,.2f}".format(courier_balance) }} ج.م</span>
+                                            </div>
+                                            {% elif courier_balance < 0 %}
+                                            <div class="d-flex justify-content-between mb-2 text-danger fw-bold small bg-danger bg-opacity-10 p-2 rounded">
+                                                <span><i class="fa-solid fa-triangle-exclamation me-1"></i> يُضاف مديونية سابقة على المندوب:</span>
+                                                <span>+ {{ "{:,.2f}".format(courier_balance|abs) }} ج.م</span>
+                                            </div>
+                                            {% endif %}
+
                                             <div class="mb-3">
-                                                <label class="form-label fw-bold text-muted">خصم تحويلات بنكية / فودافون كاش (إن وُجدت):</label>
-                                                <div class="input-group">
+                                                <label class="form-label fw-bold text-muted small">خصم تحويلات فورية مع التقفيل الآن (إن وُجدت):</label>
+                                                <div class="input-group input-group-sm">
                                                     <input type="number" step="0.01" name="transfers" id="transfersInput" class="form-control fw-bold border-danger" value="0" oninput="updateTotals()">
                                                     <span class="input-group-text bg-danger text-white">ج.م</span>
                                                 </div>
                                             </div>
 
-                                            <div class="d-flex justify-content-between border-top pt-3 fs-3 mb-4">
-                                                <span class="fw-bold text-success">الكاش الفعلي المستلم:</span>
-                                                <span class="text-success fw-bold"><span id="finalCash">0.00</span> ج.م</span>
+                                            <div class="d-flex justify-content-between border-top pt-3 fs-5 mb-3">
+                                                <span class="fw-bold text-primary">المطلوب من المندوب كاش الآن:</span>
+                                                <span class="text-primary fw-bold"><span id="finalCash">0.00</span> ج.م</span>
                                             </div>
 
-                                            <button type="submit" class="btn btn-warning btn-lg w-100 fw-bold" onclick="return confirm('سيتم تقفيل الأوردرات المحددة وحفظ شريط التسوية بالسجل. هل أنت متأكد من استلام النقدية؟');">
+                                            <div class="mb-3 p-2 bg-light rounded border border-success">
+                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                    <label class="form-label fw-bold text-success mb-0 small" for="actualCashInput">المبلغ الكاش المستلم فعلياً في إيدك الآن:</label>
+                                                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none small" onclick="resetActualCashToExpected()">مطابقة المطلوب</button>
+                                                </div>
+                                                <div class="input-group">
+                                                    <input type="number" step="0.01" name="actual_cash_received" id="actualCashInput" class="form-control fw-bold text-success fs-5 border-success" value="0.00" oninput="onActualCashEdited()">
+                                                    <span class="input-group-text bg-success text-white fw-bold">ج.م</span>
+                                                </div>
+                                                <div id="remainingBalancePreview" class="small fw-bold mt-2 text-muted">
+                                                    الحساب خالص ومقفل بالكامل (0.00 ج.م)
+                                                </div>
+                                            </div>
+
+                                            <button type="submit" class="btn btn-warning btn-lg w-100 fw-bold" onclick="return confirm('سيتم تقفيل الأوردرات المحددة وحفظ شريط التسوية بالسجل. هل أنت متأكد من استلام المبلغ المدخل؟');">
                                                 <i class="fa-solid fa-lock me-2"></i> تقفيل حساب المندوب وحفظ بالسجل
                                             </button>
                                         </div>
@@ -659,6 +808,21 @@
     }
 
     // Active Sheet Calculation Functions
+    const COURIER_PREV_BALANCE = {{ courier_balance or 0.0 }};
+    let actualCashManuallyEdited = false;
+
+    function applyBulkStatus() {
+        const chosen = document.getElementById('bulkStatusSelect').value;
+        if (!chosen) return;
+        const selects = document.querySelectorAll('.status-select');
+        selects.forEach(select => {
+            const id = select.id.split('_')[1];
+            select.value = chosen;
+            updateRow(id, true);
+        });
+    }
+    window.applyBulkStatus = applyBulkStatus;
+
     function applyBulkFee() {
         const bulkFee = document.getElementById('bulkFeeInput').value;
         if(bulkFee !== "") {
@@ -782,7 +946,59 @@
         if (netCashEl) netCashEl.innerText = netCash.toFixed(2);
         
         const transfers = transfersInput ? (parseFloat(transfersInput.value) || 0) : 0;
-        if (finalCashEl) finalCashEl.innerText = (netCash - transfers).toFixed(2);
+        const expectedCash = count > 0 ? (netCash - transfers - COURIER_PREV_BALANCE) : 0;
+        const suggestedActual = (count > 0 && COURIER_PREV_BALANCE > 0 && expectedCash < 0 && netCash >= 0) ? 0 : expectedCash;
+        if (finalCashEl) finalCashEl.innerText = Math.max(0, expectedCash).toFixed(2);
+        if (finalCashEl && expectedCash < 0 && COURIER_PREV_BALANCE <= 0) {
+            finalCashEl.innerText = expectedCash.toFixed(2);
+        }
+
+        const actualCashInput = document.getElementById('actualCashInput');
+        if (actualCashInput && !actualCashManuallyEdited) {
+            actualCashInput.value = suggestedActual.toFixed(2);
+        }
+        updateRemainingBalancePreview(netCash, transfers, count);
+    }
+
+    function onActualCashEdited() {
+        actualCashManuallyEdited = true;
+        const netCashEl = document.getElementById('netCash');
+        const transfersInput = document.getElementById('transfersInput');
+        const settledCountEl = document.getElementById('settledCount');
+        const netCash = netCashEl ? (parseFloat(netCashEl.innerText) || 0) : 0;
+        const transfers = transfersInput ? (parseFloat(transfersInput.value) || 0) : 0;
+        const count = settledCountEl ? (parseInt(settledCountEl.innerText) || 0) : 0;
+        updateRemainingBalancePreview(netCash, transfers, count);
+    }
+    window.onActualCashEdited = onActualCashEdited;
+
+    function resetActualCashToExpected() {
+        actualCashManuallyEdited = false;
+        updateTotals();
+    }
+    window.resetActualCashToExpected = resetActualCashToExpected;
+
+    function updateRemainingBalancePreview(netCash, transfers, count) {
+        const previewEl = document.getElementById('remainingBalancePreview');
+        const actualCashInput = document.getElementById('actualCashInput');
+        if (!previewEl || !actualCashInput) return;
+        const actualCash = parseFloat(actualCashInput.value);
+        if (isNaN(actualCash) || count === 0) {
+            previewEl.className = 'small fw-bold mt-2 text-muted';
+            previewEl.innerHTML = 'اختر حالة الأوردرات لحساب الرصيد النهائي';
+            return;
+        }
+        const newBalance = Math.round((COURIER_PREV_BALANCE + (transfers + actualCash) - netCash) * 100) / 100;
+        if (newBalance < -0.005) {
+            previewEl.className = 'small fw-bold mt-2 text-danger';
+            previewEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i> سيتبقى مديونية على المندوب: ${Math.abs(newBalance).toFixed(2)} ج.م`;
+        } else if (newBalance > 0.005) {
+            previewEl.className = 'small fw-bold mt-2 text-success';
+            previewEl.innerHTML = `<i class="fa-solid fa-circle-check me-1"></i> سيتبقى رصيد مقدم (تحويلات سابقة) للمندوب: ${newBalance.toFixed(2)} ج.م`;
+        } else {
+            previewEl.className = 'small fw-bold mt-2 text-muted';
+            previewEl.innerHTML = `<i class="fa-solid fa-check me-1"></i> الحساب خالص ومقفل بالكامل (0.00 ج.م)`;
+        }
     }
 
     // Run on load and Turbo page visits

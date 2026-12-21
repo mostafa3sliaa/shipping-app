@@ -107,7 +107,7 @@
                             <div>
                                 <h6 class="fw-bold text-white-50 mb-1" style="font-size: 0.85rem;"><i class="fa-solid fa-coins me-1"></i> إجمالي رأس المال (الشامل)</h6>
                                 <h3 class="fw-bold text-white mb-0" style="font-size: 1.45rem;">{{ "{:,.2f}".format(total_capital) }} ج.م</h3>
-                                <small class="text-white-50 d-block mt-1" style="font-size: 0.72rem;">(بضاعة المخزن + النقدية - مديونية الشركات)</small>
+                                <small class="text-white-50 d-block mt-1" style="font-size: 0.72rem;">(البضاعة + النقدية + مديونيات المناديب - الشركات - التحويلات السابقة)</small>
                             </div>
                             <i class="fa-solid fa-sack-dollar fa-2x text-white opacity-25"></i>
                         </div>
@@ -220,6 +220,71 @@
                                 <i class="fa-solid fa-rotate-left me-1"></i> تصفير
                             </button>
                         </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Courier Advances (تحويلات سابقة) & Courier Debts (مديونيات على المناديب) -->
+        <div class="row row-cols-1 row-cols-md-2 g-3 mb-4">
+            <!-- 7. Courier Previous Transfers / Advances -->
+            <div class="col">
+                <div class="card bg-light border-0 border-start border-4 border-info shadow-sm h-100">
+                    <div class="card-body p-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h6 class="fw-bold text-muted mb-1" style="font-size: 0.85rem;">
+                                    <i class="fa-solid fa-money-bill-transfer text-info me-1"></i> تحويلات سابقة (مناديب)
+                                </h6>
+                                <h3 class="fw-bold {{ 'text-info' if (total_courier_advances or 0) > 0 else 'text-muted' }} mb-0" style="font-size: 1.4rem;">
+                                    {{ "{:,.2f}".format(total_courier_advances or 0) }} ج.م
+                                </h3>
+                                <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">(دفعات محوّلة قبل التقفيل — مخصومة من إجمالي رأس المال لمنع التكرار)</small>
+                            </div>
+                            <a href="{{ url_for('courier_accounting') }}" class="btn btn-sm btn-outline-info fw-bold flex-shrink-0" style="font-size: 0.75rem;">
+                                <i class="fa-solid fa-motorcycle me-1"></i> حسابات المناديب
+                            </a>
+                        </div>
+                        {% if courier_advance_list %}
+                        <div class="mt-2 pt-2 border-top d-flex flex-wrap gap-1">
+                            {% for item in courier_advance_list %}
+                            <a href="{{ url_for('courier_accounting', courier_id=item.id) }}" class="badge bg-info text-dark text-decoration-none px-2 py-1" style="font-size: 0.74rem;">
+                                {{ item.name }}: {{ "{:,.0f}".format(item.amount) }} ج.م
+                            </a>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- 8. Courier Remaining Debts -->
+            <div class="col">
+                <div class="card bg-light border-0 border-start border-4 border-danger shadow-sm h-100">
+                    <div class="card-body p-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h6 class="fw-bold text-muted mb-1" style="font-size: 0.85rem;">
+                                    <i class="fa-solid fa-hand-holding-dollar text-danger me-1"></i> مديونيات على المناديب
+                                </h6>
+                                <h3 class="fw-bold {{ 'text-danger' if (total_courier_debts or 0) > 0 else 'text-muted' }} mb-0" style="font-size: 1.4rem;">
+                                    {{ "{:,.2f}".format(total_courier_debts or 0) }} ج.م
+                                </h3>
+                                <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">(مبالغ متبقية على المناديب بعد التقفيل — مضافة لإجمالي رأس المال)</small>
+                            </div>
+                            <a href="{{ url_for('courier_accounting') }}" class="btn btn-sm btn-outline-danger fw-bold flex-shrink-0" style="font-size: 0.75rem;">
+                                <i class="fa-solid fa-receipt me-1"></i> تحصيل
+                            </a>
+                        </div>
+                        {% if courier_debt_list %}
+                        <div class="mt-2 pt-2 border-top d-flex flex-wrap gap-1">
+                            {% for item in courier_debt_list %}
+                            <a href="{{ url_for('courier_accounting', courier_id=item.id) }}" class="badge bg-danger text-white text-decoration-none px-2 py-1" style="font-size: 0.74rem;">
+                                {{ item.name }}: عليه {{ "{:,.0f}".format(item.amount) }} ج.م
+                            </a>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
