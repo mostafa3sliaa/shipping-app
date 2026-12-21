@@ -1988,3 +1988,13 @@ def test_delete_orders_with_settlement_history_and_delete_all_company_returns(cl
         # Warehouse order of comp1 and return of comp2 MUST remain intact
         assert db.session.get(Order, wh_id) is not None
         assert db.session.get(Order, rc_other_id) is not None
+
+    # 4. Bulk delete using compact order_ids_csv (avoids Vercel 1000-field 400 BAD_REQUEST)
+    res_csv_del = client.post('/orders/bulk_action', data={
+        'action': 'delete',
+        'order_ids_csv': f'{rc_other_id}'
+    }, follow_redirects=True)
+    assert res_csv_del.status_code == 200
+    with app.app_context():
+        assert db.session.get(Order, rc_other_id) is None
+        assert db.session.get(Order, wh_id) is not None

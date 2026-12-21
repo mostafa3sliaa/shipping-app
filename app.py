@@ -34,6 +34,7 @@ if db_url:
 upload_dir = '/tmp/uploads' if os.environ.get('VERCEL') else 'uploads'
 app.config['UPLOAD_FOLDER'] = upload_dir
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
+app.config['MAX_FORM_PARTS'] = 50000
 
 try:
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -868,11 +869,24 @@ def index():
                            deposit_history=deposit_history,
                            duplicate_phones=duplicate_phones)
 
+def _extract_order_ids_from_request():
+    ids = []
+    csv_raw = request.form.get('order_ids_csv') or request.args.get('order_ids_csv') or ''
+    if csv_raw:
+        for part in csv_raw.split(','):
+            part = part.strip()
+            if part.isdigit():
+                ids.append(int(part))
+    if not ids:
+        raw_list = request.form.getlist('order_ids') or request.args.getlist('order_ids')
+        ids = [int(x) for x in raw_list if str(x).isdigit()]
+    return ids
+
+
 @app.route('/export_excel', methods=['GET', 'POST'])
 @login_required
 def export_excel():
-    raw_order_ids = request.form.getlist('order_ids') or request.args.getlist('order_ids')
-    order_ids = [int(x) for x in raw_order_ids if str(x).isdigit()]
+    order_ids = _extract_order_ids_from_request()
 
     query = Order.query.options(joinedload(Order.company), joinedload(Order.courier))
     
@@ -1373,7 +1387,7 @@ def _bulk_delete_orders_fast(target_order_ids, orders_meta=None):
             )
             db.session.add(reversal_tx)
 
-    chunk_size = 500
+    chunk_size = 1000
     deleted_total = 0
     for i in range(0, len(target_order_ids), chunk_size):
         chunk = target_order_ids[i:i + chunk_size]
@@ -1402,8 +1416,7 @@ def delete_order(order_id):
 def bulk_action():
     action = request.form.get('action')
     apply_to_all_filtered = request.form.get('apply_to_all_filtered') == '1'
-    raw_order_ids = request.form.getlist('order_ids')
-    order_ids = [int(x) for x in raw_order_ids if str(x).isdigit()]
+    order_ids = _extract_order_ids_from_request()
     courier_name = request.form.get('courier_name', '').strip()
     region_name = request.form.get('bulk_region_name', '').strip()
     fee_raw = request.form.get('bulk_shipping_fee', '').strip()
