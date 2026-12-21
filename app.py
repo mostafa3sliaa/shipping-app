@@ -396,7 +396,9 @@ def _parse_multi_param(args_source, *keys):
 def _refused_shipping_condition():
     return and_(
         Order.status.in_(['مرتجع', 'مرتجع شركة', 'مرتجع بشحن', 'رفض الشحن']),
-        Order.collected_amount == 0
+        Order.collected_amount == 0,
+        Order.cod > 0,
+        Order.shipping_fee > 0
     )
 
 
@@ -927,7 +929,7 @@ def export_excel():
         if status_val in ['مرتجع', 'مرتجع شركة']:
             if o.collected_amount is not None and o.collected_amount > 0 and (o.cod is None or o.collected_amount < o.cod):
                 status_display = f"{status_val} (بتحصيل شحن: {int(o.collected_amount)} ج.م)"
-            elif o.collected_amount is not None and o.collected_amount == 0:
+            elif o.collected_amount is not None and o.collected_amount == 0 and cod_val > 0 and shipping_val > 0:
                 status_display = f"{status_val} (بتحصيل شحن: 0)"
 
         data.append({

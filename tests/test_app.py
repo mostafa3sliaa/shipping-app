@@ -1849,8 +1849,9 @@ def test_multi_select_filters_and_refused_shipping(client):
         o_ret_zero = Order(tracking_number=f'RET-ZERO-{uuid.uuid4().hex[:6]}', status='مع المندوب', cod=200.0, shipping_fee=70.0, company_id=compA.id, courier_id=cour.id)
         o_ret_plain = Order(tracking_number=f'RET-PLAIN-{uuid.uuid4().hex[:6]}', status='مع المندوب', cod=250.0, shipping_fee=70.0, company_id=compA.id, courier_id=cour.id)
         o_ret_50 = Order(tracking_number=f'RET-50-{uuid.uuid4().hex[:6]}', status='مع المندوب', cod=260.0, shipping_fee=70.0, company_id=compA.id, courier_id=cour.id)
+        o_ret_free = Order(tracking_number=f'RET-FREE-{uuid.uuid4().hex[:6]}', status='مرتجع', cod=0.0, shipping_fee=0.0, collected_amount=0.0, company_id=compA.id)
         o_del = Order(tracking_number=f'DEL-{uuid.uuid4().hex[:6]}', status='تم التوصيل', cod=300.0, shipping_fee=50.0, company_id=compB.id)
-        db.session.add_all([o_wh, o_ret_zero, o_ret_plain, o_ret_50, o_del])
+        db.session.add_all([o_wh, o_ret_zero, o_ret_plain, o_ret_50, o_ret_free, o_del])
         db.session.commit()
 
         cour_id = cour.id
@@ -1858,6 +1859,7 @@ def test_multi_select_filters_and_refused_shipping(client):
         id_ret_zero = o_ret_zero.tracking_number
         id_ret_plain = o_ret_plain.tracking_number
         id_ret_50 = o_ret_50.tracking_number
+        id_ret_free = o_ret_free.tracking_number
         id_del = o_del.tracking_number
         oid_zero, oid_plain, oid_50 = o_ret_zero.id, o_ret_plain.id, o_ret_50.id
 
@@ -1906,6 +1908,7 @@ def test_multi_select_filters_and_refused_shipping(client):
     assert id_ret_zero in orders_tbody
     assert id_ret_plain not in orders_tbody
     assert id_ret_50 not in orders_tbody
+    assert id_ret_free not in orders_tbody
     assert id_wh not in orders_tbody
     assert id_del not in orders_tbody
 
