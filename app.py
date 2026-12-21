@@ -394,12 +394,9 @@ def _parse_multi_param(args_source, *keys):
 
 
 def _refused_shipping_condition():
-    return or_(
-        Order.status == 'رفض الشحن',
-        and_(
-            Order.status.in_(['مرتجع', 'مرتجع شركة', 'مرتجع بدون شحن']),
-            or_(Order.collected_amount == 0, Order.collected_amount.is_(None))
-        )
+    return and_(
+        Order.status.in_(['مرتجع', 'مرتجع شركة', 'مرتجع بشحن', 'رفض الشحن']),
+        Order.collected_amount == 0
     )
 
 
@@ -930,8 +927,8 @@ def export_excel():
         if status_val in ['مرتجع', 'مرتجع شركة']:
             if o.collected_amount is not None and o.collected_amount > 0 and (o.cod is None or o.collected_amount < o.cod):
                 status_display = f"{status_val} (بتحصيل شحن: {int(o.collected_amount)} ج.م)"
-            else:
-                status_display = f"{status_val} (بتحصيل شحن صفر)"
+            elif o.collected_amount is not None and o.collected_amount == 0:
+                status_display = f"{status_val} (بتحصيل شحن: 0)"
 
         data.append({
             'رقم البوليصة': o.tracking_number or '',
@@ -2263,7 +2260,8 @@ def courier_accounting():
                                 settled_count += 1
                                 if new_status == 'مرتجع بشحن':
                                     returned_count += 1
-                                    batch_profit += ((order.collected_amount or order.shipping_fee or 70.0) - (order.courier_fee or 0.0))
+                                    actual_ship_col = order.collected_amount if order.collected_amount is not None else (order.shipping_fee or 70.0)
+                                    batch_profit += (actual_ship_col - (order.courier_fee or 0.0))
                                 else:
                                     delivered_count += 1
                                     batch_profit += ((order.shipping_fee or 70.0) - (order.courier_fee or 0.0))
@@ -2272,7 +2270,7 @@ def courier_accounting():
                                 settled_orders.append(order)
                             elif new_status in ['مرتجع', 'مرتجع شركة']:
                                 order.status = new_status
-                                order.collected_amount = 0.0
+                                order.collected_amount = None
                                 try:
                                     order.courier_fee = float(request.form.get(f'courier_fee_{order.id}', 0))
                                 except:

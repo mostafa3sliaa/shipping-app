@@ -1841,36 +1841,73 @@ def test_multi_select_filters_and_refused_shipping(client):
     with app.app_context():
         compA = Company(name=f'شركة أ {uuid.uuid4().hex[:4]}')
         compB = Company(name=f'شركة ب {uuid.uuid4().hex[:4]}')
-        db.session.add_all([compA, compB])
+        cour = Courier(name=f'مندوب شحن {uuid.uuid4().hex[:4]}')
+        db.session.add_all([compA, compB, cour])
         db.session.commit()
 
         o_wh = Order(tracking_number=f'WH-{uuid.uuid4().hex[:6]}', status='مخزن', cod=100.0, shipping_fee=50.0, company_id=compA.id)
-        o_ret = Order(tracking_number=f'RET-{uuid.uuid4().hex[:6]}', status='مرتجع', cod=200.0, shipping_fee=50.0, collected_amount=0.0, company_id=compA.id)
+        o_ret_zero = Order(tracking_number=f'RET-ZERO-{uuid.uuid4().hex[:6]}', status='مع المندوب', cod=200.0, shipping_fee=70.0, company_id=compA.id, courier_id=cour.id)
+        o_ret_plain = Order(tracking_number=f'RET-PLAIN-{uuid.uuid4().hex[:6]}', status='مع المندوب', cod=250.0, shipping_fee=70.0, company_id=compA.id, courier_id=cour.id)
+        o_ret_50 = Order(tracking_number=f'RET-50-{uuid.uuid4().hex[:6]}', status='مع المندوب', cod=260.0, shipping_fee=70.0, company_id=compA.id, courier_id=cour.id)
         o_del = Order(tracking_number=f'DEL-{uuid.uuid4().hex[:6]}', status='تم التوصيل', cod=300.0, shipping_fee=50.0, company_id=compB.id)
-        db.session.add_all([o_wh, o_ret, o_del])
+        db.session.add_all([o_wh, o_ret_zero, o_ret_plain, o_ret_50, o_del])
         db.session.commit()
 
+        cour_id = cour.id
         id_wh = o_wh.tracking_number
-        id_ret = o_ret.tracking_number
+        id_ret_zero = o_ret_zero.tracking_number
+        id_ret_plain = o_ret_plain.tracking_number
+        id_ret_50 = o_ret_50.tracking_number
         id_del = o_del.tracking_number
+        oid_zero, oid_plain, oid_50 = o_ret_zero.id, o_ret_plain.id, o_ret_50.id
+
+    # Settle via courier accounting:
+    # - o_ret_zero: 'مرتجع بشحن' with collected = 0
+    # - o_ret_plain: 'مرتجع' (مرتجع نهائي بدون رسوم -> collected_amount should be None)
+    # - o_ret_50: 'مرتجع بشحن' with collected = 50
+    res_settle = client.post(f'/accounting/courier?courier_id={cour_id}', data={
+        'action': 'settle',
+        f'status_{oid_zero}': 'مرتجع بشحن',
+        f'collected_{oid_zero}': '0',
+        f'courier_fee_{oid_zero}': '0',
+        f'status_{oid_plain}': 'مرتجع',
+        f'collected_{oid_plain}': '0',
+        f'courier_fee_{oid_plain}': '0',
+        f'status_{oid_50}': 'مرتجع بشحن',
+        f'collected_{oid_50}': '50',
+        f'courier_fee_{oid_50}': '20',
+        'transfers': '0'
+    }, follow_redirects=True)
+    assert res_settle.status_code == 200
+
+    with app.app_context():
+        assert db.session.get(Order, oid_zero).collected_amount == 0.0
+        assert db.session.get(Order, oid_plain).collected_amount is None
+        assert db.session.get(Order, oid_50).collected_amount == 50.0
 
     # 1. Multi-status filter: مخزن + مرتجع
     res = client.get('/?tab=orders&status=مخزن&status=مرتجع')
     assert res.status_code == 200
     html = res.get_data(as_text=True)
     assert id_wh in html
-    assert id_ret in html
+    assert id_ret_zero in html
+    assert id_ret_plain in html
+    assert id_ret_50 in html
     assert id_del not in html
-    # Check 'بتحصيل شحن صفر' text
-    assert 'بتحصيل شحن صفر' in html
+    # Check 'بتحصيل شحن: 0' and 'بتحصيل شحن: 50' appear
+    assert 'بتحصيل شحن: 0' in html
+    assert 'بتحصيل شحن: 50' in html
 
-    # 2. Refused shipping filter
+    # 2. Refused shipping filter MUST return ONLY collected_amount == 0 (NOT None and NOT 50!)
     res_ref = client.get('/?tab=orders&refused_shipping=1')
     assert res_ref.status_code == 200
     html_ref = res_ref.get_data(as_text=True)
-    assert id_ret in html_ref
-    assert id_wh not in html_ref
-    assert id_del not in html_ref
+    orders_tbody = html_ref.split('id="orders-tbody"')[1].split('</tbody>')[0]
+    assert id_ret_zero in orders_tbody
+    assert id_ret_plain not in orders_tbody
+    assert id_ret_50 not in orders_tbody
+    assert id_wh not in orders_tbody
+    assert id_del not in orders_tbody
 
     # 3. Multi-select Excel export
     res_excel = client.get(f'/export_excel?status=مخزن&status=مرتجع')
