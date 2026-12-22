@@ -527,6 +527,7 @@ def _apply_order_filters(query, args_source):
     selected_regions = _parse_multi_param(args_source, 'region')
     selected_statuses = _parse_multi_param(args_source, 'status')
     selected_dates = _parse_multi_param(args_source, 'order_date')
+    selected_prices = _parse_multi_param(args_source, 'cod_price')
     filter_duplicates = (args_source.get('duplicates') or '').strip()
     filter_refused_shipping = (args_source.get('refused_shipping') or '').strip()
     filter_date_from = (args_source.get('date_from') or '').strip()
@@ -559,6 +560,16 @@ def _apply_order_filters(query, args_source):
 
     if filter_refused_shipping == '1':
         query = query.filter(_refused_shipping_condition())
+
+    if selected_prices:
+        price_vals = []
+        for p_str in selected_prices:
+            try:
+                price_vals.append(float(p_str))
+            except ValueError:
+                pass
+        if price_vals:
+            query = query.filter(Order.cod.in_(price_vals))
 
     if selected_dates:
         date_conds = []
@@ -677,6 +688,7 @@ def index():
     selected_regions = _parse_multi_param(request.args, 'region')
     selected_statuses = _parse_multi_param(request.args, 'status')
     selected_dates = _parse_multi_param(request.args, 'order_date')
+    selected_prices = _parse_multi_param(request.args, 'cod_price')
         
     filter_duplicates = request.args.get('duplicates', '')
     filter_refused_shipping = request.args.get('refused_shipping', '')
@@ -688,10 +700,11 @@ def index():
     filter_courier = selected_couriers[0] if len(selected_couriers) == 1 else (','.join(selected_couriers) if selected_couriers else '')
     filter_region = selected_regions[0] if len(selected_regions) == 1 else (','.join(selected_regions) if selected_regions else '')
     filter_date = selected_dates[0] if len(selected_dates) == 1 else (','.join(selected_dates) if selected_dates else '')
+    filter_price = selected_prices[0] if len(selected_prices) == 1 else (','.join(selected_prices) if selected_prices else '')
     
     req_tab = request.args.get('tab', 'dashboard')
     if (search_query or selected_companies or selected_statuses or selected_couriers or 
-        selected_regions or selected_dates or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or 
+        selected_regions or selected_dates or selected_prices or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or 
         filter_date_to or scanned_tracking):
         active_tab = 'orders'
     else:
@@ -924,6 +937,20 @@ def index():
     for sel_d in selected_dates:
         if not any(d['date'] == sel_d for d in filter_dates):
             filter_dates.append({'date': sel_d, 'count': 0})
+
+    # 6. Active Prices / COD (existing order prices, ascending)
+    active_prices_q = db.session.query(Order.cod, db.func.count(Order.id))\
+        .filter(Order.cod.isnot(None))
+    if status_scope is not None:
+        active_prices_q = active_prices_q.filter(status_scope)
+    filter_prices = []
+    for p_val, p_cnt in active_prices_q.group_by(Order.cod).having(db.func.count(Order.id) > 0).order_by(Order.cod.asc()).all():
+        f_val = float(p_val)
+        val_str = str(int(f_val)) if f_val.is_integer() else str(round(f_val, 2))
+        filter_prices.append({'value': val_str, 'count': p_cnt})
+    for sel_p in selected_prices:
+        if not any(p['value'] == sel_p for p in filter_prices):
+            filter_prices.append({'value': sel_p, 'count': 0})
     
     # Scanned order logic
     scanned_orders = []
@@ -974,6 +1001,9 @@ def index():
                            selected_dates=selected_dates,
                            filter_date=filter_date,
                            filter_dates=filter_dates,
+                           selected_prices=selected_prices,
+                           filter_price=filter_price,
+                           filter_prices=filter_prices,
                            filter_refused_shipping=filter_refused_shipping,
                            filter_date_from=filter_date_from,
                            filter_date_to=filter_date_to,
@@ -1120,6 +1150,7 @@ def export_excel():
         sel_couriers = _parse_multi_param(request.values, 'courier_id', 'courier')
         sel_regions = _parse_multi_param(request.values, 'region')
         sel_dates = _parse_multi_param(request.values, 'order_date')
+        sel_prices = _parse_multi_param(request.values, 'cod_price')
         req_refused = (request.values.get('refused_shipping') or '').strip()
         req_dup = (request.values.get('duplicates') or '').strip()
         req_search = (request.values.get('search') or '').strip()
@@ -1179,6 +1210,9 @@ def export_excel():
 
         if sel_dates:
             name_parts.append(' و '.join(sel_dates[:3]))
+
+        if sel_prices:
+            name_parts.append('سعر ' + ' و '.join(sel_prices[:3]))
 
         if not name_parts and req_search:
             name_parts.append(f'بحث {req_search}')
@@ -1469,7 +1503,7 @@ def api_scan():
     # Scope scan strictly to active filters whenever requested by the Orders tab scanner (or filter params present)
     has_filter_params = (
         request.args.get('use_filters') == '1' or
-        any(request.args.getlist(k) for k in ('status', 'company_id', 'company', 'courier_id', 'courier', 'region', 'order_date', 'duplicates', 'refused_shipping', 'date_from', 'date_to'))
+        any(request.args.getlist(k) for k in ('status', 'company_id', 'company', 'courier_id', 'courier', 'region', 'order_date', 'cod_price', 'duplicates', 'refused_shipping', 'date_from', 'date_to'))
     )
     if has_filter_params:
         orders_q, _ = _apply_order_filters(orders_q, request.args)

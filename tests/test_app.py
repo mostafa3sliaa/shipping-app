@@ -2379,3 +2379,17 @@ def test_inline_scanner_respects_active_filters_and_search_input_removed(client)
     r_all = client.get(f'/api/scan?q={phone_shared}&use_filters=1&status=all_inclusive')
     assert r_all.status_code == 200
     assert {o['tracking_number'] for o in r_all.get_json()['orders']} == {t_wh, t_ret, t_del, t_rc}
+
+    # 7. Price filter (single + multi-select + scan + Excel)
+    r_pr = client.get('/?tab=orders&cod_price=300&cod_price=400')
+    assert r_pr.status_code == 200
+    pr_html = r_pr.get_data(as_text=True)
+    assert 'name="cod_price"' in pr_html
+    tbody_pr = pr_html.split('id="orders-tbody"')[1].split('</tbody>')[0]
+    assert t_wh in tbody_pr
+    assert t_ret in tbody_pr
+    assert t_del not in tbody_pr
+
+    r_scan_pr = client.get(f'/api/scan?q={phone_shared}&use_filters=1&cod_price=300')
+    assert r_scan_pr.status_code == 200
+    assert {o['tracking_number'] for o in r_scan_pr.get_json()['orders']} == {t_wh}

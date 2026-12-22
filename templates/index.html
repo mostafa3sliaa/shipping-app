@@ -589,6 +589,41 @@
                         </div>
                     </div>
 
+                    <!-- Multi-Select Price (COD) Dropdown -->
+                    <div class="col-md-2">
+                        <div class="dropdown filter-multi-dropdown position-relative w-100">
+                            <button class="btn btn-outline-primary dropdown-toggle w-100 text-truncate text-start bg-white d-flex justify-content-between align-items-center" type="button" id="priceDropdownBtn" onclick="toggleFilterDropdown(this, event)" style="font-size: 0.85rem; height: 38px;">
+                                <span id="priceDropdownText" class="text-truncate">
+                                    {% if selected_prices %}
+                                        الأسعار ({{ selected_prices|length }})
+                                    {% else %}
+                                        -- كل الأسعار --
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 210px; max-height: 300px; overflow-y: auto; z-index: 1055;">
+                                <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
+                                    <span class="small fw-bold text-muted">اختر السعر (COD)</span>
+                                    <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('cod_price')">مسح</a>
+                                </div>
+                                <input type="text" class="form-control form-control-sm mb-2" placeholder="بحث بالسعر..." oninput="filterPriceCheckboxes(this.value)" onclick="event.stopPropagation()">
+                                <div id="priceFilterList">
+                                    {% for p in filter_prices %}
+                                    <div class="form-check py-1 price-filter-item" data-price="{{ p.value }}">
+                                        <input class="form-check-input filter-checkbox" type="checkbox" name="cod_price" value="{{ p.value }}" id="pr_{{ loop.index }}" {% if p.value in selected_prices %}checked{% endif %} onchange="updateFilterDropdownText('cod_price')">
+                                        <label class="form-check-label small user-select-none" for="pr_{{ loop.index }}">{{ p.value }} ج.م ({{ p.count }})</label>
+                                    </div>
+                                    {% else %}
+                                    <div class="text-muted small text-center py-2">لا توجد أسعار</div>
+                                    {% endfor %}
+                                </div>
+                                <div class="pt-2 border-top mt-1">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Switches: Duplicate + Refused Shipping -->
                     <div class="col-auto d-flex align-items-center gap-3">
                         <div class="form-check form-switch m-0">
@@ -605,7 +640,7 @@
                     <div class="col d-flex gap-2 justify-content-end align-items-center">
                         <button type="submit" class="btn btn-primary fw-bold" style="font-size: 0.85rem;" title="تطبيق كل الفلاتر المختارة"><i class="fa-solid fa-filter me-1"></i> تطبيق</button>
                         <button type="button" onclick="exportOrdersExcel()" class="btn btn-outline-success fw-bold text-nowrap" style="font-size: 0.85rem;" title="تحميل الإكسيل للنتائج الحالية"><i class="fa-solid fa-file-excel me-1"></i> استخراج إكسيل</button>
-                        {% if search_query or selected_companies or selected_statuses or selected_couriers or selected_regions or selected_dates or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or filter_date_to %}
+                        {% if search_query or selected_companies or selected_statuses or selected_couriers or selected_regions or selected_dates or selected_prices or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or filter_date_to %}
                         <a href="{{ url_for('index', tab='orders') }}" data-turbo="false" class="btn btn-outline-danger fw-bold flex-shrink-0" title="إلغاء كل الفلاتر"><i class="fa-solid fa-times"></i></a>
                         {% endif %}
                     </div>
@@ -623,6 +658,7 @@
             {% for reg_v in selected_regions %}<input type="hidden" name="region" value="{{ reg_v }}">{% endfor %}
             {% for st_v in selected_statuses %}<input type="hidden" name="status" value="{{ st_v }}">{% endfor %}
             {% for dt_v in selected_dates %}<input type="hidden" name="order_date" value="{{ dt_v }}">{% endfor %}
+            {% for pr_v in selected_prices %}<input type="hidden" name="cod_price" value="{{ pr_v }}">{% endfor %}
             {% if filter_duplicates == '1' %}<input type="hidden" name="duplicates" value="1">{% endif %}
             {% if filter_refused_shipping == '1' %}<input type="hidden" name="refused_shipping" value="1">{% endif %}
             {% if filter_date_from %}<input type="hidden" name="date_from" value="{{ filter_date_from }}">{% endif %}
@@ -697,7 +733,7 @@
                         <i class="fa-solid fa-trash me-1"></i> مسح نهائي
                     </button>
 
-                    {% if filtered_orders_count > 0 and (selected_statuses or selected_companies or selected_couriers or selected_regions or selected_dates or filter_refused_shipping == '1' or filter_duplicates == '1' or filter_date_from or filter_date_to) %}
+                    {% if filtered_orders_count > 0 and (selected_statuses or selected_companies or selected_couriers or selected_regions or selected_dates or selected_prices or filter_refused_shipping == '1' or filter_duplicates == '1' or filter_date_from or filter_date_to) %}
                     <button type="button" class="btn btn-sm btn-danger fw-bold ms-1" onclick="handleDeleteAllFiltered({{ filtered_orders_count }})" title="مسح جميع الأوردرات المطابقة للفلتر الحالي بالكامل دفعة واحدة">
                         <i class="fa-solid fa-trash-can me-1"></i> مسح كل النتائج ({{ filtered_orders_count }})
                     </button>
@@ -857,7 +893,7 @@
                     </div>
                     
                     {% if pagination and pagination.has_next %}
-                    <div id="infinite-scroll-trigger" data-next-url="{{ url_for('index', page=pagination.next_num, tab='orders', search=search_query, company_id=filter_company, status=filter_status, courier_id=filter_courier, region=filter_region, order_date=filter_date, duplicates=filter_duplicates, refused_shipping=filter_refused_shipping, date_from=filter_date_from, date_to=filter_date_to, per_page=500) }}" class="text-center py-4 text-muted fw-bold">
+                    <div id="infinite-scroll-trigger" data-next-url="{{ url_for('index', page=pagination.next_num, tab='orders', search=search_query, company_id=filter_company, status=filter_status, courier_id=filter_courier, region=filter_region, order_date=filter_date, cod_price=filter_price, duplicates=filter_duplicates, refused_shipping=filter_refused_shipping, date_from=filter_date_from, date_to=filter_date_to, per_page=500) }}" class="text-center py-4 text-muted fw-bold">
                         <i class="fa-solid fa-spinner fa-spin me-2"></i> جاري تحميل المزيد...
                     </div>
                     {% endif %}
@@ -1867,6 +1903,15 @@
     }
     window.clearFilterCheckboxes = clearFilterCheckboxes;
 
+    function filterPriceCheckboxes(val) {
+        const q = (val || '').trim();
+        document.querySelectorAll('#priceFilterList .price-filter-item').forEach(el => {
+            const p = el.getAttribute('data-price') || '';
+            el.style.display = (!q || p.includes(q)) ? '' : 'none';
+        });
+    }
+    window.filterPriceCheckboxes = filterPriceCheckboxes;
+
     function updateFilterDropdownText(name) {
         const checked = Array.from(document.querySelectorAll(`input[type="checkbox"][name="${name}"]:checked`));
         const btnTextMap = {
@@ -1874,7 +1919,8 @@
             'courier_id': { el: 'courierDropdownText', default: '-- كل المناديب --', prefix: 'المناديب' },
             'region': { el: 'regionDropdownText', default: '-- كل المناطق --', prefix: 'المناطق' },
             'status': { el: 'statusDropdownText', default: '-- كل الحالات --', prefix: 'الحالات' },
-            'order_date': { el: 'dateDropdownText', default: '-- كل التواريخ --', prefix: 'التواريخ' }
+            'order_date': { el: 'dateDropdownText', default: '-- كل التواريخ --', prefix: 'التواريخ' },
+            'cod_price': { el: 'priceDropdownText', default: '-- كل الأسعار --', prefix: 'الأسعار' }
         };
         const conf = btnTextMap[name];
         if (!conf) return;
@@ -1908,7 +1954,7 @@
     window.exportOrdersExcel = exportOrdersExcel;
 
     // Initialize multi-select filter dropdown texts cleanly on load
-    ['company_id', 'courier_id', 'region', 'status', 'order_date'].forEach(name => updateFilterDropdownText(name));
+    ['company_id', 'courier_id', 'region', 'status', 'order_date', 'cod_price'].forEach(name => updateFilterDropdownText(name));
 
     // Single Delete Order JS
     function deleteSingleOrder(orderId) {
