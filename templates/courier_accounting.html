@@ -145,7 +145,7 @@
                 display: block;
             }
             .courier-picker-list {
-                max-height: 290px;
+                max-height: calc(100vh - 220px);
                 overflow-y: auto;
             }
             .courier-picker-item {
@@ -321,6 +321,12 @@
                 if (!menu) return;
                 const isOpen = menu.classList.toggle('show');
                 if (isOpen) {
+                    const listEl = document.getElementById('courierPickerList');
+                    if (listEl) {
+                        const rect = menu.getBoundingClientRect();
+                        const avail = Math.floor(window.innerHeight - rect.top - 70);
+                        listEl.style.maxHeight = Math.max(240, avail) + 'px';
+                    }
                     const searchInput = document.getElementById('courierPickerSearch');
                     if (searchInput) {
                         searchInput.value = '';
