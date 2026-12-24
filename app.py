@@ -748,6 +748,48 @@ def index():
         returned = status_dict.get('مرتجع', 0) + status_dict.get('تسليم جزئي / مرتجع', 0) + status_dict.get('مرتجع بشحن', 0)
         returned_company = status_dict.get('مرتجع شركة', 0) + status_dict.get('مرتجع شركة جزئي', 0)
         with_courier = status_dict.get('مع المندوب', 0)
+
+        # Highlighted company returns breakdown inside Dashboard 'مرتجع' card (Royal, خالد, خيرى)
+        return_company_cards = {
+            'royal': {'id': None, 'name': 'Royal', 'count': 0, 'net': 0.0},
+            'khaled': {'id': None, 'name': 'خالد', 'count': 0, 'net': 0.0},
+            'khairy': {'id': None, 'name': 'خيرى', 'count': 0, 'net': 0.0},
+        }
+        all_comps_lookup = db.session.query(Company.id, Company.name).all()
+        comp_key_map = {}
+        for cid, cname in all_comps_lookup:
+            norm = (cname or '').strip().lower()
+            if norm == 'royal':
+                comp_key_map[cid] = 'royal'
+                return_company_cards['royal']['id'] = cid
+                return_company_cards['royal']['name'] = cname
+            elif norm == 'خالد':
+                comp_key_map[cid] = 'khaled'
+                return_company_cards['khaled']['id'] = cid
+                return_company_cards['khaled']['name'] = cname
+            elif norm in ('خيرى', 'خيري'):
+                comp_key_map[cid] = 'khairy'
+                return_company_cards['khairy']['id'] = cid
+                return_company_cards['khairy']['name'] = cname
+
+        if comp_key_map:
+            ret_net_expr = db.case(
+                (Order.status == 'تسليم جزئي / مرتجع', db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.collected_amount, 0.0)),
+                else_=db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.shipping_fee, 0.0)
+            )
+            ret_rows = db.session.query(
+                Order.company_id,
+                db.func.count(Order.id),
+                db.func.sum(ret_net_expr)
+            ).filter(
+                Order.company_id.in_(list(comp_key_map.keys())),
+                Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن'])
+            ).group_by(Order.company_id).all()
+            for cid, cnt, net_val in ret_rows:
+                k = comp_key_map.get(cid)
+                if k:
+                    return_company_cards[k]['count'] += int(cnt or 0)
+                    return_company_cards[k]['net'] += float(net_val or 0.0)
         
         treasury_sums = db.session.query(TreasuryTransaction.method, db.func.sum(TreasuryTransaction.amount)).group_by(TreasuryTransaction.method).all()
         treasury_dict = dict(treasury_sums)
@@ -801,6 +843,11 @@ def index():
         company_stats = []
         deposit_history = []
         deposit_dates = []
+        return_company_cards = {
+            'royal': {'id': None, 'name': 'Royal', 'count': 0, 'net': 0.0},
+            'khaled': {'id': None, 'name': 'خالد', 'count': 0, 'net': 0.0},
+            'khairy': {'id': None, 'name': 'خيرى', 'count': 0, 'net': 0.0},
+        }
 
     # Orders & Search & Filters
     query = Order.query.options(joinedload(Order.company), joinedload(Order.courier))
@@ -984,6 +1031,7 @@ def index():
                            new_in_warehouse=new_in_warehouse,
                            postponed=postponed,
                            returned=returned,
+                           return_company_cards=return_company_cards,
                            returned_company=returned_company,
                            with_courier=with_courier,
                            orders=all_orders,

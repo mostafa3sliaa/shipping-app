@@ -75,15 +75,42 @@
                 </a>
             </div>
             <div class="col-md-3 mb-3">
-                <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-decoration-none">
-                    <div class="card text-white bg-danger h-100 shadow-sm border-0" title="عرض أوردرات المرتجع والمرتجع الجزئي">
-                        <div class="card-body text-center p-3">
-                            <i class="fa-solid fa-rotate-left fa-2x mb-2 text-white-50"></i>
-                            <h6 class="card-title fw-bold">مرتجع</h6>
-                            <p class="display-6 fw-bold mb-0">{{ returned }}</p>
+                <div class="card text-white bg-danger h-100 shadow-sm border-0">
+                    <div class="card-body text-center p-2 d-flex flex-column justify-content-between">
+                        <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
+                            <i class="fa-solid fa-rotate-left fa-lg mb-1 text-white-50"></i>
+                            <h6 class="card-title fw-bold mb-1">مرتجع</h6>
+                        </a>
+                        <div class="d-flex justify-content-between align-items-center px-1 gap-1">
+                            <!-- Right: Royal -->
+                            <a href="{{ url_for('index', tab='orders', company_id=return_company_cards.royal.id, status='all_returns') if return_company_cards.royal.id else url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none text-center px-1 py-1 rounded" style="background: rgba(0,0,0,0.16); min-width: 74px; line-height: 1.25;" title="عرض مرتجع {{ return_company_cards.royal.name }}">
+                                <div class="fw-bold" style="font-size: 0.72rem;">{{ return_company_cards.royal.name }}</div>
+                                <div style="font-size: 0.68rem;">{{ return_company_cards.royal.count }} أوردر</div>
+                                <div class="fw-bold text-warning" style="font-size: 0.68rem;">{{ "{:,.0f}".format(return_company_cards.royal.net) }}</div>
+                            </a>
+
+                            <!-- Center: Total Returned Count -->
+                            <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none flex-grow-1" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
+                                <p class="display-6 fw-bold mb-0">{{ returned }}</p>
+                            </a>
+
+                            <!-- Left: Khaled -->
+                            <a href="{{ url_for('index', tab='orders', company_id=return_company_cards.khaled.id, status='all_returns') if return_company_cards.khaled.id else url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none text-center px-1 py-1 rounded" style="background: rgba(0,0,0,0.16); min-width: 74px; line-height: 1.25;" title="عرض مرتجع {{ return_company_cards.khaled.name }}">
+                                <div class="fw-bold" style="font-size: 0.72rem;">{{ return_company_cards.khaled.name }}</div>
+                                <div style="font-size: 0.68rem;">{{ return_company_cards.khaled.count }} أوردر</div>
+                                <div class="fw-bold text-warning" style="font-size: 0.68rem;">{{ "{:,.0f}".format(return_company_cards.khaled.net) }}</div>
+                            </a>
+                        </div>
+                        <!-- Bottom: Khairy -->
+                        <div class="mt-1 pt-1 border-top border-white border-opacity-25">
+                            <a href="{{ url_for('index', tab='orders', company_id=return_company_cards.khairy.id, status='all_returns') if return_company_cards.khairy.id else url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none d-inline-flex align-items-center gap-2 px-2 py-0 rounded" style="background: rgba(0,0,0,0.16); font-size: 0.7rem;" title="عرض مرتجع {{ return_company_cards.khairy.name }}">
+                                <span class="fw-bold">{{ return_company_cards.khairy.name }}:</span>
+                                <span>{{ return_company_cards.khairy.count }} أوردر</span>
+                                <span class="fw-bold text-warning">{{ "{:,.0f}".format(return_company_cards.khairy.net) }} ج.م</span>
+                            </a>
                         </div>
                     </div>
-                </a>
+                </div>
             </div>
             <div class="col-md-3 mb-3">
                 <a href="{{ url_for('index', tab='orders', status='مرتجع شركة,مرتجع شركة جزئي') }}" data-turbo="false" class="text-decoration-none">
