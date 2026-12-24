@@ -75,42 +75,138 @@
                 </a>
             </div>
             <div class="col-md-3 mb-3">
-                <div class="card text-white bg-danger h-100 shadow-sm border-0">
+                <div class="card text-white bg-danger h-100 shadow-sm border-0 position-relative" id="dashboardReturnedCard">
                     <div class="card-body text-center p-2 d-flex flex-column justify-content-between">
-                        <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
-                            <i class="fa-solid fa-rotate-left fa-lg mb-1 text-white-50"></i>
-                            <h6 class="card-title fw-bold mb-1">مرتجع</h6>
-                        </a>
-                        <div class="d-flex justify-content-between align-items-center px-1 gap-1">
-                            <!-- Right: Royal -->
-                            <a href="{{ url_for('index', tab='orders', company_id=return_company_cards.royal.id, status='all_returns') if return_company_cards.royal.id else url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none text-center px-2 py-1 rounded" style="background: rgba(0,0,0,0.28); min-width: 88px; line-height: 1.3;" title="عرض مرتجع {{ return_company_cards.royal.name }}">
-                                <div class="fw-bold" style="font-size: 0.85rem;">{{ return_company_cards.royal.name }}</div>
-                                <div class="fw-semibold" style="font-size: 0.82rem;">{{ return_company_cards.royal.count }} أوردر</div>
-                                <div class="fw-bold text-warning" style="font-size: 0.92rem;">{{ "{:,.0f}".format(return_company_cards.royal.net) }}</div>
-                            </a>
+                        <!-- Top row: Picker button on right + Title in center -->
+                        <div class="d-flex justify-content-between align-items-start position-relative">
+                            <div class="return-card-picker-wrapper position-relative">
+                                <button type="button" class="btn btn-sm text-white p-1 px-2 rounded" style="background: rgba(0,0,0,0.28); font-size: 0.78rem; line-height: 1;" onclick="toggleReturnCardPicker(event)" title="اختر شركتين لعرض مرتجعاتهما (الحد الأقصى 2)">
+                                    <i class="fa-solid fa-sliders"></i>
+                                </button>
+                                <div id="returnCardPickerMenu" class="dropdown-menu p-2 shadow text-end" style="min-width: 220px; max-height: 260px; overflow-y: auto; z-index: 1060; right: 0; left: auto; top: 100%; margin-top: 4px;" onclick="event.stopPropagation()">
+                                    <div class="d-flex justify-content-between align-items-center pb-1 mb-1 border-bottom">
+                                        <span class="small fw-bold text-dark">اختر شركتين للعرض (أقصى 2)</span>
+                                        <span id="returnPickerCountBadge" class="badge bg-danger" style="font-size: 0.7rem;">0/2</span>
+                                    </div>
+                                    {% for rc in return_card_companies %}
+                                    <div class="form-check py-1">
+                                        <input class="form-check-input return-card-comp-cb" type="checkbox" value="{{ rc.id }}" id="rc_pick_{{ rc.id }}" onchange="onReturnCardCompanyToggle(this)">
+                                        <label class="form-check-label small text-dark user-select-none d-flex justify-content-between" for="rc_pick_{{ rc.id }}">
+                                            <span class="fw-bold">{{ rc.name }}</span>
+                                            <span class="text-muted ms-2">({{ rc.count }})</span>
+                                        </label>
+                                    </div>
+                                    {% else %}
+                                    <div class="small text-muted text-center py-2">لا توجد شركات بشغل نشط</div>
+                                    {% endfor %}
+                                </div>
+                            </div>
 
-                            <!-- Center: Total Returned Count -->
+                            <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none mx-auto pe-3" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
+                                <i class="fa-solid fa-rotate-left fa-lg mb-1 text-white-50"></i>
+                                <h6 class="card-title fw-bold mb-0">مرتجع</h6>
+                            </a>
+                        </div>
+
+                        <!-- Main row: Right Company | Big Total Number | Left Company (Max 2 companies) -->
+                        <div class="d-flex justify-content-between align-items-center px-1 gap-1 mt-1">
+                            <div id="returnCardSlot0" style="min-width: 88px;"></div>
+
                             <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none flex-grow-1" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
                                 <p class="display-6 fw-bold mb-0">{{ returned }}</p>
                             </a>
 
-                            <!-- Left: Khaled -->
-                            <a href="{{ url_for('index', tab='orders', company_id=return_company_cards.khaled.id, status='all_returns') if return_company_cards.khaled.id else url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none text-center px-2 py-1 rounded" style="background: rgba(0,0,0,0.28); min-width: 88px; line-height: 1.3;" title="عرض مرتجع {{ return_company_cards.khaled.name }}">
-                                <div class="fw-bold" style="font-size: 0.85rem;">{{ return_company_cards.khaled.name }}</div>
-                                <div class="fw-semibold" style="font-size: 0.82rem;">{{ return_company_cards.khaled.count }} أوردر</div>
-                                <div class="fw-bold text-warning" style="font-size: 0.92rem;">{{ "{:,.0f}".format(return_company_cards.khaled.net) }}</div>
-                            </a>
-                        </div>
-                        <!-- Bottom: Khairy -->
-                        <div class="mt-2 pt-1 border-top border-white border-opacity-25">
-                            <a href="{{ url_for('index', tab='orders', company_id=return_company_cards.khairy.id, status='all_returns') if return_company_cards.khairy.id else url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none d-inline-flex align-items-center gap-2 px-3 py-1 rounded" style="background: rgba(0,0,0,0.28); font-size: 0.85rem;" title="عرض مرتجع {{ return_company_cards.khairy.name }}">
-                                <span class="fw-bold">{{ return_company_cards.khairy.name }}:</span>
-                                <span class="fw-semibold">{{ return_company_cards.khairy.count }} أوردر</span>
-                                <span class="fw-bold text-warning" style="font-size: 0.92rem;">{{ "{:,.0f}".format(return_company_cards.khairy.net) }} ج.م</span>
-                            </a>
+                            <div id="returnCardSlot1" style="min-width: 88px;"></div>
                         </div>
                     </div>
                 </div>
+                <script>
+                (function() {
+                    const RETURN_CARD_COMPANIES = {{ return_card_companies|tojson }};
+                    const STORAGE_KEY = 'dashboard_return_card_companies_v1';
+                    const ORDERS_BASE_URL = "{{ url_for('index') }}";
+
+                    function getSavedIds() {
+                        try {
+                            const raw = localStorage.getItem(STORAGE_KEY);
+                            if (raw) {
+                                const parsed = JSON.parse(raw);
+                                if (Array.isArray(parsed)) {
+                                    const validIds = new Set(RETURN_CARD_COMPANIES.map(c => String(c.id)));
+                                    const filtered = parsed.map(String).filter(id => validIds.has(id)).slice(0, 2);
+                                    if (filtered.length > 0) return filtered;
+                                }
+                            }
+                        } catch (e) {}
+                        // Default: top 2 companies that have returns (or top 2 active)
+                        return RETURN_CARD_COMPANIES.slice(0, 2).map(c => String(c.id));
+                    }
+
+                    function renderReturnCardSlots(selectedIds) {
+                        const map = {};
+                        RETURN_CARD_COMPANIES.forEach(c => { map[String(c.id)] = c; });
+
+                        [0, 1].forEach(idx => {
+                            const slot = document.getElementById('returnCardSlot' + idx);
+                            if (!slot) return;
+                            const cid = selectedIds[idx];
+                            const comp = cid ? map[cid] : null;
+                            if (!comp) {
+                                slot.innerHTML = '';
+                                return;
+                            }
+                            const netFormatted = Math.round(comp.net || 0).toLocaleString('en-US');
+                            const url = `${ORDERS_BASE_URL}?tab=orders&company_id=${encodeURIComponent(comp.id)}&status=all_returns`;
+                            slot.innerHTML = `
+                                <a href="${url}" data-turbo="false" class="d-block text-white text-decoration-none text-center px-2 py-1 rounded" style="background: rgba(0,0,0,0.28); line-height: 1.3;" title="عرض مرتجع ${comp.name}">
+                                    <div class="fw-bold text-truncate" style="font-size: 0.85rem; max-width: 92px;">${comp.name}</div>
+                                    <div class="fw-semibold" style="font-size: 0.82rem;">${comp.count} أوردر</div>
+                                    <div class="fw-bold text-warning" style="font-size: 0.94rem;">${netFormatted}</div>
+                                </a>
+                            `;
+                        });
+
+                        // Sync checkboxes & enforce max 2
+                        const cbs = Array.from(document.querySelectorAll('.return-card-comp-cb'));
+                        const selSet = new Set(selectedIds.map(String));
+                        cbs.forEach(cb => {
+                            cb.checked = selSet.has(String(cb.value));
+                            cb.disabled = (!cb.checked && selectedIds.length >= 2);
+                        });
+                        const badge = document.getElementById('returnPickerCountBadge');
+                        if (badge) badge.innerText = `${selectedIds.length}/2`;
+                    }
+
+                    window.toggleReturnCardPicker = function(e) {
+                        if (e) { e.preventDefault(); e.stopPropagation(); }
+                        const menu = document.getElementById('returnCardPickerMenu');
+                        if (!menu) return;
+                        menu.classList.toggle('show');
+                    };
+
+                    window.onReturnCardCompanyToggle = function(cb) {
+                        const checked = Array.from(document.querySelectorAll('.return-card-comp-cb:checked')).map(x => String(x.value));
+                        if (checked.length > 2) {
+                            cb.checked = false;
+                            return;
+                        }
+                        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(checked)); } catch (e) {}
+                        renderReturnCardSlots(checked);
+                    };
+
+                    if (!window._returnCardOutsideAttached) {
+                        window._returnCardOutsideAttached = true;
+                        document.addEventListener('click', function(e) {
+                            if (!e.target.closest('.return-card-picker-wrapper')) {
+                                const menu = document.getElementById('returnCardPickerMenu');
+                                if (menu) menu.classList.remove('show');
+                            }
+                        });
+                    }
+
+                    renderReturnCardSlots(getSavedIds());
+                })();
+                </script>
             </div>
             <div class="col-md-3 mb-3">
                 <a href="{{ url_for('index', tab='orders', status='مرتجع شركة,مرتجع شركة جزئي') }}" data-turbo="false" class="text-decoration-none">

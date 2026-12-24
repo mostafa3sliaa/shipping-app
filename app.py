@@ -749,30 +749,15 @@ def index():
         returned_company = status_dict.get('مرتجع شركة', 0) + status_dict.get('مرتجع شركة جزئي', 0)
         with_courier = status_dict.get('مع المندوب', 0)
 
-        # Highlighted company returns breakdown inside Dashboard 'مرتجع' card (Royal, خالد, خيرى)
-        return_company_cards = {
-            'royal': {'id': None, 'name': 'Royal', 'count': 0, 'net': 0.0},
-            'khaled': {'id': None, 'name': 'خالد', 'count': 0, 'net': 0.0},
-            'khairy': {'id': None, 'name': 'خيرى', 'count': 0, 'net': 0.0},
-        }
-        all_comps_lookup = db.session.query(Company.id, Company.name).all()
-        comp_key_map = {}
-        for cid, cname in all_comps_lookup:
-            norm = (cname or '').strip().lower()
-            if norm == 'royal':
-                comp_key_map[cid] = 'royal'
-                return_company_cards['royal']['id'] = cid
-                return_company_cards['royal']['name'] = cname
-            elif norm == 'خالد':
-                comp_key_map[cid] = 'khaled'
-                return_company_cards['khaled']['id'] = cid
-                return_company_cards['khaled']['name'] = cname
-            elif norm in ('خيرى', 'خيري'):
-                comp_key_map[cid] = 'khairy'
-                return_company_cards['khairy']['id'] = cid
-                return_company_cards['khairy']['name'] = cname
-
-        if comp_key_map:
+        # Dynamic list of companies with active work + their return counts & net amounts (user picks up to 2 on Dashboard)
+        active_work_comp_ids = [
+            r[0] for r in db.session.query(Order.company_id).filter(
+                Order.company_id.isnot(None),
+                or_(~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'تم التوصيل']), Order.status.is_(None))
+            ).distinct().all()
+        ]
+        return_card_companies = []
+        if active_work_comp_ids:
             ret_net_expr = db.case(
                 (Order.status == 'تسليم جزئي / مرتجع', db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.collected_amount, 0.0)),
                 else_=db.func.coalesce(Order.cod, 0.0) - db.func.coalesce(Order.shipping_fee, 0.0)
@@ -782,14 +767,22 @@ def index():
                 db.func.count(Order.id),
                 db.func.sum(ret_net_expr)
             ).filter(
-                Order.company_id.in_(list(comp_key_map.keys())),
+                Order.company_id.in_(active_work_comp_ids),
                 Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن'])
             ).group_by(Order.company_id).all()
-            for cid, cnt, net_val in ret_rows:
-                k = comp_key_map.get(cid)
-                if k:
-                    return_company_cards[k]['count'] += int(cnt or 0)
-                    return_company_cards[k]['net'] += float(net_val or 0.0)
+            ret_map = {cid: (int(cnt or 0), round(float(nv or 0.0), 2)) for cid, cnt, nv in ret_rows}
+
+            active_comps = Company.query.filter(Company.id.in_(active_work_comp_ids)).order_by(Company.name).all()
+            for c in active_comps:
+                cnt, nv = ret_map.get(c.id, (0, 0.0))
+                return_card_companies.append({
+                    'id': c.id,
+                    'name': c.name,
+                    'count': cnt,
+                    'net': nv
+                })
+            # Sort companies with returns first (highest count first), then alphabetically
+            return_card_companies.sort(key=lambda x: (-x['count'], x['name']))
         
         treasury_sums = db.session.query(TreasuryTransaction.method, db.func.sum(TreasuryTransaction.amount)).group_by(TreasuryTransaction.method).all()
         treasury_dict = dict(treasury_sums)
@@ -843,11 +836,7 @@ def index():
         company_stats = []
         deposit_history = []
         deposit_dates = []
-        return_company_cards = {
-            'royal': {'id': None, 'name': 'Royal', 'count': 0, 'net': 0.0},
-            'khaled': {'id': None, 'name': 'خالد', 'count': 0, 'net': 0.0},
-            'khairy': {'id': None, 'name': 'خيرى', 'count': 0, 'net': 0.0},
-        }
+        return_card_companies = []
 
     # Orders & Search & Filters
     query = Order.query.options(joinedload(Order.company), joinedload(Order.courier))
@@ -1031,7 +1020,7 @@ def index():
                            new_in_warehouse=new_in_warehouse,
                            postponed=postponed,
                            returned=returned,
-                           return_company_cards=return_company_cards,
+                           return_card_companies=return_card_companies,
                            returned_company=returned_company,
                            with_courier=with_courier,
                            orders=all_orders,
