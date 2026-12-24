@@ -75,8 +75,8 @@
                 </a>
             </div>
             <div class="col-md-3 mb-3">
-                <a href="{{ url_for('index', tab='orders', status='مرتجع') }}" class="text-decoration-none">
-                    <div class="card text-white bg-danger h-100 shadow-sm border-0" title="عرض أوردرات مرتجع">
+                <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-decoration-none">
+                    <div class="card text-white bg-danger h-100 shadow-sm border-0" title="عرض أوردرات المرتجع والمرتجع الجزئي">
                         <div class="card-body text-center p-3">
                             <i class="fa-solid fa-rotate-left fa-2x mb-2 text-white-50"></i>
                             <h6 class="card-title fw-bold">مرتجع</h6>
@@ -86,8 +86,8 @@
                 </a>
             </div>
             <div class="col-md-3 mb-3">
-                <a href="{{ url_for('index', tab='orders', status='مرتجع شركة') }}" class="text-decoration-none">
-                    <div class="card text-white bg-dark h-100 shadow-sm border-0" title="عرض أوردرات مرتجع شركة">
+                <a href="{{ url_for('index', tab='orders', status='مرتجع شركة,مرتجع شركة جزئي') }}" data-turbo="false" class="text-decoration-none">
+                    <div class="card text-white bg-dark h-100 shadow-sm border-0" title="عرض أوردرات مرتجع شركة (كامل وجزئي)">
                         <div class="card-body text-center p-3">
                             <i class="fa-solid fa-building-circle-arrow-right fa-2x mb-2 text-white-50"></i>
                             <h6 class="card-title fw-bold">مرتجع شركة</h6>

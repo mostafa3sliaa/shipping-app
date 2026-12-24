@@ -745,7 +745,7 @@ def index():
         total_goods = full_goods + partial_goods
         new_in_warehouse = status_dict.get('مخزن', 0)
         postponed = status_dict.get('مؤجل', 0)
-        returned = status_dict.get('مرتجع', 0)
+        returned = status_dict.get('مرتجع', 0) + status_dict.get('تسليم جزئي / مرتجع', 0) + status_dict.get('مرتجع بشحن', 0)
         returned_company = status_dict.get('مرتجع شركة', 0) + status_dict.get('مرتجع شركة جزئي', 0)
         with_courier = status_dict.get('مع المندوب', 0)
         
