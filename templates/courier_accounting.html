@@ -287,9 +287,13 @@
                             <i class="fa-solid fa-circle-info me-1 text-primary"></i>
                             المندوب المخفي لا يُحذف من السيستم، وكل أوردراته وحساباته السابقة محفوظة بالكامل. يمكنك استرجاعه للقائمة في أي وقت بضغطة واحدة.
                         </p>
-                        <div id="archivedCouriersListContainer" class="list-group">
+                        <div class="input-group input-group-sm mb-3">
+                            <span class="input-group-text bg-light"><i class="fa-solid fa-magnifying-glass text-muted"></i></span>
+                            <input type="text" id="archivedCouriersSearch" class="form-control fw-bold" placeholder="ابحث باسم المندوب المخفي..." oninput="window.filterArchivedCouriersList(this.value)" autocomplete="off">
+                        </div>
+                        <div id="archivedCouriersListContainer" class="list-group" style="max-height: 55vh; overflow-y: auto;">
                             {% for ac in archived_couriers %}
-                            <div class="list-group-item d-flex justify-content-between align-items-center gap-2" data-archived-id="{{ ac.id }}">
+                            <div class="list-group-item d-flex justify-content-between align-items-center gap-2 archived-courier-item" data-archived-id="{{ ac.id }}" data-archived-name="{{ ac.name|lower }}">
                                 <span class="fw-bold">{{ ac.name }}</span>
                                 <div class="d-flex gap-1">
                                     <a href="{{ url_for('courier_accounting', courier_id=ac.id, subtab='history') }}" data-turbo="false" class="btn btn-sm btn-outline-primary fw-bold">
@@ -305,6 +309,7 @@
                             {% else %}
                             <div class="text-center text-muted py-3 small" id="noArchivedCouriersMsg">لا يوجد مناديب مخفيين حالياً.</div>
                             {% endfor %}
+                            <div class="text-center text-muted py-3 small d-none" id="noArchivedSearchMatchMsg">لا يوجد مندوب مخفي بهذا الاسم.</div>
                         </div>
                     </div>
                     <div class="modal-footer py-2 bg-light">
@@ -344,6 +349,34 @@
                     item.style.display = (!q || name.includes(q)) ? 'flex' : 'none';
                 });
             };
+
+            window.filterArchivedCouriersList = function(query) {
+                const q = (query || '').trim().toLowerCase();
+                const items = document.querySelectorAll('#archivedCouriersListContainer .archived-courier-item');
+                let visibleCount = 0;
+                items.forEach(item => {
+                    const name = (item.getAttribute('data-archived-name') || '').toLowerCase();
+                    const match = (!q || name.includes(q));
+                    item.classList.toggle('d-none', !match);
+                    if (match) visibleCount++;
+                });
+                const noMatchEl = document.getElementById('noArchivedSearchMatchMsg');
+                if (noMatchEl) {
+                    noMatchEl.classList.toggle('d-none', !(items.length > 0 && visibleCount === 0));
+                }
+            };
+
+            const archivedModalEl = document.getElementById('archivedCouriersModal');
+            if (archivedModalEl) {
+                archivedModalEl.addEventListener('shown.bs.modal', function() {
+                    const inp = document.getElementById('archivedCouriersSearch');
+                    if (inp) {
+                        inp.value = '';
+                        window.filterArchivedCouriersList('');
+                        inp.focus();
+                    }
+                });
+            }
 
             window.selectCourierFromPicker = function(courierId) {
                 const inp = document.getElementById('selectedCourierIdInput');
@@ -405,8 +438,9 @@
                         const emptyMsg = document.getElementById('noArchivedCouriersMsg');
                         if (emptyMsg) emptyMsg.remove();
                         const item = document.createElement('div');
-                        item.className = 'list-group-item d-flex justify-content-between align-items-center gap-2';
+                        item.className = 'list-group-item d-flex justify-content-between align-items-center gap-2 archived-courier-item';
                         item.setAttribute('data-archived-id', String(courierId));
+                        item.setAttribute('data-archived-name', String(courierName).toLowerCase());
                         const safeName = String(courierName).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                         item.innerHTML = `
                             <span class="fw-bold">${safeName}</span>
