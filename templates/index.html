@@ -51,72 +51,237 @@
             </div>
         </div>
 
-        <div class="row mb-4">
-            <div class="col-md-3 mb-3">
-                <a href="{{ url_for('index', tab='orders', status='مخزن') }}" class="text-decoration-none">
+        <style>
+            #dashboardReturnedCard {
+                transition: z-index 0s;
+            }
+            #dashboardReturnedCard.picker-open {
+                z-index: 40;
+            }
+            .return-card-picker-wrapper {
+                position: absolute;
+                top: 8px;
+                right: 8px;
+                z-index: 25;
+            }
+            .return-card-picker-btn {
+                background: rgba(0, 0, 0, 0.28);
+                border: 1px solid rgba(255, 255, 255, 0.22);
+                color: #fff;
+                width: 28px;
+                height: 28px;
+                padding: 0;
+                border-radius: 7px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 0.78rem;
+                line-height: 1;
+                transition: background 0.15s ease, transform 0.15s ease;
+            }
+            .return-card-picker-btn:hover {
+                background: rgba(0, 0, 0, 0.45);
+                color: #fff;
+                transform: scale(1.05);
+            }
+            #returnCardPickerMenu {
+                min-width: 225px;
+                max-width: min(260px, calc(100vw - 32px));
+                max-height: 260px;
+                overflow-y: auto;
+                z-index: 1080;
+                right: 0;
+                left: auto;
+                top: calc(100% + 5px);
+                border-radius: 10px;
+                border: 1px solid rgba(0, 0, 0, 0.1);
+            }
+            .return-card-metrics-wrap {
+                container-type: inline-size;
+                container-name: returncard;
+                width: 100%;
+                min-width: 0;
+            }
+            .return-card-metrics-grid {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+                align-items: center;
+                gap: 6px;
+                width: 100%;
+                min-width: 0;
+            }
+            .return-card-metrics-grid.no-companies {
+                grid-template-columns: 1fr;
+                justify-items: center;
+            }
+            .return-card-metrics-grid.no-companies .return-card-slot {
+                display: none;
+            }
+            .return-card-slot {
+                min-width: 0;
+                width: 100%;
+            }
+            .return-card-total-link {
+                display: block;
+                padding: 0 2px;
+                line-height: 1.05;
+                white-space: nowrap;
+            }
+            .return-card-total-num {
+                font-size: clamp(1.55rem, 11.5cqi, 2.35rem);
+                font-weight: 700;
+                line-height: 1.05;
+                margin: 0;
+            }
+            .return-card-metrics-grid.no-companies .return-card-total-num {
+                font-size: calc(1.375rem + 1.5vw);
+            }
+            @media (min-width: 1200px) {
+                .return-card-metrics-grid.no-companies .return-card-total-num {
+                    font-size: 2.5rem;
+                }
+            }
+            .return-company-pill {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                width: 100%;
+                min-width: 0;
+                padding: 5px 5px;
+                border-radius: 8px;
+                background: rgba(0, 0, 0, 0.28);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                color: #fff !important;
+                text-decoration: none;
+                line-height: 1.25;
+                transition: background 0.15s ease, transform 0.15s ease;
+                overflow: hidden;
+            }
+            .return-company-pill:hover {
+                background: rgba(0, 0, 0, 0.42);
+                transform: translateY(-1px);
+            }
+            .return-company-pill .rc-name {
+                font-weight: 700;
+                font-size: clamp(0.72rem, 4.4cqi, 0.86rem);
+                max-width: 100%;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .return-company-pill .rc-count {
+                font-weight: 600;
+                font-size: clamp(0.68rem, 4cqi, 0.80rem);
+                opacity: 0.95;
+                white-space: nowrap;
+            }
+            .return-company-pill .rc-net {
+                font-weight: 700;
+                font-size: clamp(0.75rem, 4.7cqi, 0.94rem);
+                color: #ffc107;
+                white-space: nowrap;
+            }
+            /* Ultra-narrow card container fallback: put total on row 1, 2 pills side-by-side on row 2 */
+            @container returncard (max-width: 195px) {
+                .return-card-metrics-grid:not(.no-companies) {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 5px;
+                }
+                .return-card-metrics-grid:not(.no-companies) .return-card-total-link {
+                    grid-column: 1 / -1;
+                    grid-row: 1;
+                    margin-bottom: 2px;
+                }
+                .return-card-metrics-grid:not(.no-companies) #returnCardSlot0 {
+                    grid-column: 1;
+                    grid-row: 2;
+                }
+                .return-card-metrics-grid:not(.no-companies) #returnCardSlot1 {
+                    grid-column: 2;
+                    grid-row: 2;
+                }
+                .return-card-total-num {
+                    font-size: 1.85rem;
+                }
+                .return-company-pill .rc-name {
+                    font-size: 0.76rem;
+                }
+                .return-company-pill .rc-count {
+                    font-size: 0.72rem;
+                }
+                .return-company-pill .rc-net {
+                    font-size: 0.82rem;
+                }
+            }
+        </style>
+
+        <div class="row g-3 mb-4">
+            <div class="col-12 col-sm-6 col-lg-3">
+                <a href="{{ url_for('index', tab='orders', status='مخزن') }}" class="text-decoration-none d-block h-100">
                     <div class="card text-white bg-primary h-100 shadow-sm border-0" title="عرض أوردرات مخزن">
-                        <div class="card-body text-center p-3">
+                        <div class="card-body text-center p-3 d-flex flex-column justify-content-center align-items-center">
                             <i class="fa-solid fa-box-open fa-2x mb-2 text-white-50"></i>
-                            <h6 class="card-title fw-bold">مخزن</h6>
+                            <h6 class="card-title fw-bold mb-1">مخزن</h6>
                             <p class="display-6 fw-bold mb-0">{{ new_in_warehouse }}</p>
                         </div>
                     </div>
                 </a>
             </div>
-            <div class="col-md-3 mb-3">
-                <a href="{{ url_for('index', tab='orders', status='مع المندوب') }}" class="text-decoration-none">
+            <div class="col-12 col-sm-6 col-lg-3">
+                <a href="{{ url_for('index', tab='orders', status='مع المندوب') }}" class="text-decoration-none d-block h-100">
                     <div class="card text-dark bg-warning h-100 shadow-sm border-0" title="عرض أوردرات مع المندوب">
-                        <div class="card-body text-center p-3">
+                        <div class="card-body text-center p-3 d-flex flex-column justify-content-center align-items-center">
                             <i class="fa-solid fa-motorcycle fa-2x mb-2 opacity-50"></i>
-                            <h6 class="card-title fw-bold">مع المندوب</h6>
+                            <h6 class="card-title fw-bold mb-1">مع المندوب</h6>
                             <p class="display-6 fw-bold mb-0">{{ with_courier }}</p>
                         </div>
                     </div>
                 </a>
             </div>
-            <div class="col-md-3 mb-3">
+            <div class="col-12 col-sm-6 col-lg-3">
                 <div class="card text-white bg-danger h-100 shadow-sm border-0 position-relative" id="dashboardReturnedCard">
-                    <div class="card-body text-center p-2 d-flex flex-column justify-content-between">
-                        <!-- Top row: Picker button on right + Title in center -->
-                        <div class="d-flex justify-content-between align-items-start position-relative">
-                            <div class="return-card-picker-wrapper position-relative">
-                                <button type="button" class="btn btn-sm text-white p-1 px-2 rounded" style="background: rgba(0,0,0,0.28); font-size: 0.78rem; line-height: 1;" onclick="toggleReturnCardPicker(event)" title="اختر شركتين لعرض مرتجعاتهما (الحد الأقصى 2)">
-                                    <i class="fa-solid fa-sliders"></i>
-                                </button>
-                                <div id="returnCardPickerMenu" class="dropdown-menu p-2 shadow text-end" style="min-width: 220px; max-height: 260px; overflow-y: auto; z-index: 1060; right: 0; left: auto; top: 100%; margin-top: 4px;" onclick="event.stopPropagation()">
-                                    <div class="d-flex justify-content-between align-items-center pb-1 mb-1 border-bottom">
-                                        <span class="small fw-bold text-dark">اختر شركتين للعرض (أقصى 2)</span>
-                                        <span id="returnPickerCountBadge" class="badge bg-danger" style="font-size: 0.7rem;">0/2</span>
-                                    </div>
-                                    {% for rc in return_card_companies %}
-                                    <div class="form-check py-1">
-                                        <input class="form-check-input return-card-comp-cb" type="checkbox" value="{{ rc.id }}" id="rc_pick_{{ rc.id }}" onchange="onReturnCardCompanyToggle(this)">
-                                        <label class="form-check-label small text-dark user-select-none d-flex justify-content-between" for="rc_pick_{{ rc.id }}">
-                                            <span class="fw-bold">{{ rc.name }}</span>
-                                            <span class="text-muted ms-2">({{ rc.count }})</span>
-                                        </label>
-                                    </div>
-                                    {% else %}
-                                    <div class="small text-muted text-center py-2">لا توجد شركات بشغل نشط</div>
-                                    {% endfor %}
-                                </div>
+                    <!-- Top-right Picker Button (absolute so header stays dead-center) -->
+                    <div class="return-card-picker-wrapper">
+                        <button type="button" class="return-card-picker-btn" onclick="toggleReturnCardPicker(event)" title="اختر شركتين لعرض مرتجعاتهما (الحد الأقصى 2)" aria-label="اختر الشركات المعروضة">
+                            <i class="fa-solid fa-sliders"></i>
+                        </button>
+                        <div id="returnCardPickerMenu" class="dropdown-menu p-2 shadow text-end" onclick="event.stopPropagation()">
+                            <div class="d-flex justify-content-between align-items-center pb-1 mb-1 border-bottom gap-2">
+                                <span class="small fw-bold text-dark text-nowrap">اختر شركتين للعرض</span>
+                                <span id="returnPickerCountBadge" class="badge bg-danger" style="font-size: 0.7rem;">0/2</span>
                             </div>
-
-                            <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none mx-auto pe-3" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
-                                <i class="fa-solid fa-rotate-left fa-lg mb-1 text-white-50"></i>
-                                <h6 class="card-title fw-bold mb-0">مرتجع</h6>
-                            </a>
+                            {% for rc in return_card_companies %}
+                            <div class="form-check py-1 mb-0">
+                                <input class="form-check-input return-card-comp-cb" type="checkbox" value="{{ rc.id }}" id="rc_pick_{{ rc.id }}" onchange="onReturnCardCompanyToggle(this)">
+                                <label class="form-check-label small text-dark user-select-none d-flex justify-content-between w-100" for="rc_pick_{{ rc.id }}">
+                                    <span class="fw-bold text-truncate" style="max-width: 130px;">{{ rc.name }}</span>
+                                    <span class="text-muted ms-2">({{ rc.count }})</span>
+                                </label>
+                            </div>
+                            {% else %}
+                            <div class="small text-muted text-center py-2">لا توجد شركات بشغل نشط</div>
+                            {% endfor %}
                         </div>
+                    </div>
 
-                        <!-- Main row: Right Company | Big Total Number | Left Company (Max 2 companies) -->
-                        <div class="d-flex justify-content-between align-items-center px-1 gap-1 mt-1">
-                            <div id="returnCardSlot0" style="min-width: 88px;"></div>
+                    <div class="card-body text-center px-2 py-3 d-flex flex-column justify-content-center align-items-center">
+                        <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none d-flex flex-column align-items-center mb-1" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
+                            <i class="fa-solid fa-rotate-left fa-lg mb-1 text-white-50"></i>
+                            <h6 class="card-title fw-bold mb-0">مرتجع</h6>
+                        </a>
 
-                            <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="text-white text-decoration-none flex-grow-1" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
-                                <p class="display-6 fw-bold mb-0">{{ returned }}</p>
-                            </a>
+                        <!-- Responsive Metrics Grid: Right Company | Big Total Number | Left Company (Max 2 companies) -->
+                        <div class="return-card-metrics-wrap mt-1">
+                            <div id="returnCardMetricsGrid" class="return-card-metrics-grid">
+                                <div id="returnCardSlot0" class="return-card-slot"></div>
 
-                            <div id="returnCardSlot1" style="min-width: 88px;"></div>
+                                <a href="{{ url_for('index', tab='orders', status='all_returns') }}" data-turbo="false" class="return-card-total-link text-white text-decoration-none" title="عرض كل أوردرات المرتجع والمرتجع الجزئي">
+                                    <p class="return-card-total-num">{{ returned }}</p>
+                                </a>
+
+                                <div id="returnCardSlot1" class="return-card-slot"></div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -126,12 +291,22 @@
                     const STORAGE_KEY = 'dashboard_return_card_companies_v1';
                     const ORDERS_BASE_URL = "{{ url_for('index') }}";
 
+                    function escHtml(str) {
+                        return String(str == null ? '' : str)
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;')
+                            .replace(/'/g, '&#39;');
+                    }
+
                     function getSavedIds() {
                         try {
                             const raw = localStorage.getItem(STORAGE_KEY);
-                            if (raw) {
+                            if (raw !== null) {
                                 const parsed = JSON.parse(raw);
                                 if (Array.isArray(parsed)) {
+                                    if (parsed.length === 0) return [];
                                     const validIds = new Set(RETURN_CARD_COMPANIES.map(c => String(c.id)));
                                     const filtered = parsed.map(String).filter(id => validIds.has(id)).slice(0, 2);
                                     if (filtered.length > 0) return filtered;
@@ -146,6 +321,11 @@
                         const map = {};
                         RETURN_CARD_COMPANIES.forEach(c => { map[String(c.id)] = c; });
 
+                        const grid = document.getElementById('returnCardMetricsGrid');
+                        if (grid) {
+                            grid.classList.toggle('no-companies', selectedIds.length === 0);
+                        }
+
                         [0, 1].forEach(idx => {
                             const slot = document.getElementById('returnCardSlot' + idx);
                             if (!slot) return;
@@ -157,11 +337,12 @@
                             }
                             const netFormatted = Math.round(comp.net || 0).toLocaleString('en-US');
                             const url = `${ORDERS_BASE_URL}?tab=orders&company_id=${encodeURIComponent(comp.id)}&status=all_returns`;
+                            const safeName = escHtml(comp.name);
                             slot.innerHTML = `
-                                <a href="${url}" data-turbo="false" class="d-block text-white text-decoration-none text-center px-2 py-1 rounded" style="background: rgba(0,0,0,0.28); line-height: 1.3;" title="عرض مرتجع ${comp.name}">
-                                    <div class="fw-bold text-truncate" style="font-size: 0.85rem; max-width: 92px;">${comp.name}</div>
-                                    <div class="fw-semibold" style="font-size: 0.82rem;">${comp.count} أوردر</div>
-                                    <div class="fw-bold text-warning" style="font-size: 0.94rem;">${netFormatted}</div>
+                                <a href="${url}" data-turbo="false" class="return-company-pill" title="عرض مرتجع ${safeName}">
+                                    <div class="rc-name">${safeName}</div>
+                                    <div class="rc-count">${comp.count} أوردر</div>
+                                    <div class="rc-net">${netFormatted}</div>
                                 </a>
                             `;
                         });
@@ -180,8 +361,10 @@
                     window.toggleReturnCardPicker = function(e) {
                         if (e) { e.preventDefault(); e.stopPropagation(); }
                         const menu = document.getElementById('returnCardPickerMenu');
+                        const card = document.getElementById('dashboardReturnedCard');
                         if (!menu) return;
-                        menu.classList.toggle('show');
+                        const isOpen = menu.classList.toggle('show');
+                        if (card) card.classList.toggle('picker-open', isOpen);
                     };
 
                     window.onReturnCardCompanyToggle = function(cb) {
@@ -199,7 +382,9 @@
                         document.addEventListener('click', function(e) {
                             if (!e.target.closest('.return-card-picker-wrapper')) {
                                 const menu = document.getElementById('returnCardPickerMenu');
+                                const card = document.getElementById('dashboardReturnedCard');
                                 if (menu) menu.classList.remove('show');
+                                if (card) card.classList.remove('picker-open');
                             }
                         });
                     }
@@ -208,12 +393,12 @@
                 })();
                 </script>
             </div>
-            <div class="col-md-3 mb-3">
-                <a href="{{ url_for('index', tab='orders', status='مرتجع شركة,مرتجع شركة جزئي') }}" data-turbo="false" class="text-decoration-none">
+            <div class="col-12 col-sm-6 col-lg-3">
+                <a href="{{ url_for('index', tab='orders', status='مرتجع شركة,مرتجع شركة جزئي') }}" data-turbo="false" class="text-decoration-none d-block h-100">
                     <div class="card text-white bg-dark h-100 shadow-sm border-0" title="عرض أوردرات مرتجع شركة (كامل وجزئي)">
-                        <div class="card-body text-center p-3">
+                        <div class="card-body text-center p-3 d-flex flex-column justify-content-center align-items-center">
                             <i class="fa-solid fa-building-circle-arrow-right fa-2x mb-2 text-white-50"></i>
-                            <h6 class="card-title fw-bold">مرتجع شركة</h6>
+                            <h6 class="card-title fw-bold mb-1">مرتجع شركة</h6>
                             <p class="display-6 fw-bold mb-0">{{ returned_company }}</p>
                         </div>
                     </div>
