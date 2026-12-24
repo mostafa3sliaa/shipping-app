@@ -239,7 +239,7 @@
                                     <span class="badge bg-warning text-dark rounded-pill" style="font-size: 0.72rem;" title="أوردرات مفتوحة">{{ open_cnt }}</span>
                                     {% endif %}
                                 </button>
-                                <button type="button" class="courier-hide-x-btn" title="إخفاء المندوب {{ c.name }} من القائمة" onclick="archiveCourierFromDropdown(event, {{ c.id }}, {{ c.name|tojson }}, {{ open_cnt }})">
+                                <button type="button" class="courier-hide-x-btn" title="إخفاء المندوب {{ c.name }} من القائمة" data-courier-id="{{ c.id }}" data-courier-name="{{ c.name }}" data-open-count="{{ open_cnt }}" onclick="archiveCourierFromDropdown(event, this)">
                                     <i class="fa-solid fa-xmark"></i>
                                 </button>
                             </div>
@@ -315,7 +315,7 @@
         </div>
 
         <script>
-            function toggleCourierPicker(e) {
+            window.toggleCourierPicker = function(e) {
                 if (e) { e.preventDefault(); e.stopPropagation(); }
                 const menu = document.getElementById('courierPickerMenu');
                 if (!menu) return;
@@ -324,55 +324,75 @@
                     const searchInput = document.getElementById('courierPickerSearch');
                     if (searchInput) {
                         searchInput.value = '';
-                        filterCourierPickerList('');
+                        window.filterCourierPickerList('');
                         setTimeout(() => searchInput.focus(), 30);
                     }
                 }
-            }
+            };
 
-            function filterCourierPickerList(query) {
+            window.filterCourierPickerList = function(query) {
                 const q = (query || '').trim().toLowerCase();
                 const items = document.querySelectorAll('#courierPickerList .courier-picker-item');
                 items.forEach(item => {
                     const name = (item.getAttribute('data-courier-name') || '').toLowerCase();
                     item.style.display = (!q || name.includes(q)) ? 'flex' : 'none';
                 });
-            }
+            };
 
-            function selectCourierFromPicker(courierId) {
+            window.selectCourierFromPicker = function(courierId) {
                 const inp = document.getElementById('selectedCourierIdInput');
                 const form = document.getElementById('courierSelectForm');
                 if (inp && form) {
                     inp.value = courierId;
                     form.submit();
                 }
-            }
+            };
 
-            async function archiveCourierFromDropdown(e, courierId, courierName, openCount) {
+            window.archiveCourierFromDropdown = async function(e, btn) {
                 if (e) { e.preventDefault(); e.stopPropagation(); }
+                const courierId = btn ? btn.getAttribute('data-courier-id') : '';
+                const courierName = btn ? (btn.getAttribute('data-courier-name') || '') : '';
+                const openCount = btn ? (parseInt(btn.getAttribute('data-open-count') || '0', 10) || 0) : 0;
+                if (!courierId) return;
+
                 let msg = `إخفاء المندوب "${courierName}" من القائمة؟\n\nلن يتم مسح أي أوردرات أو حسابات قديمة، ويمكنك استرجاعه في أي وقت من زر "المناديب المخفيين".`;
                 if (openCount > 0) {
                     msg = `تنبيه: المندوب "${courierName}" لا يزال معه ${openCount} أوردر مفتوح!\n\nهل تريد إخفاءه من القائمة؟ (الأوردرات والحسابات ستظل محفوظة ويمكنك استرجاعه في أي وقت).`;
                 }
                 if (!confirm(msg)) return;
 
+                btn.disabled = true;
                 try {
-                    const resp = await fetch(`/accounting/courier/${courierId}/archive`, {
+                    const resp = await fetch(`/accounting/courier/${encodeURIComponent(courierId)}/archive`, {
                         method: 'POST',
+                        credentials: 'same-origin',
                         headers: {
                             'X-Requested-With': 'XMLHttpRequest',
                             'Accept': 'application/json'
                         }
                     });
+                    const contentType = resp.headers.get('content-type') || '';
+                    if (!contentType.includes('application/json')) {
+                        alert('انتهت الجلسة أو تعذر تنفيذ الطلب، أعد تحميل الصفحة وجرب تاني.');
+                        btn.disabled = false;
+                        return;
+                    }
                     const data = await resp.json();
                     if (!resp.ok || !data.ok) {
                         alert(data.error || 'حدث خطأ أثناء إخفاء المندوب.');
+                        btn.disabled = false;
                         return;
                     }
 
                     // Remove row from dropdown immediately so user can hide multiple couriers quickly
                     const row = document.querySelector(`#courierPickerList .courier-picker-item[data-courier-id="${courierId}"]`);
                     if (row) row.remove();
+
+                    // Show empty message if no active couriers remain
+                    const listEl = document.getElementById('courierPickerList');
+                    if (listEl && listEl.querySelectorAll('.courier-picker-item').length === 0) {
+                        listEl.innerHTML = '<div class="p-3 text-center text-muted small" id="courierPickerEmptyMsg">لا يوجد مناديب نشطين حالياً</div>';
+                    }
 
                     // Update archived count badge
                     const badge = document.getElementById('archivedCouriersCountBadge');
@@ -392,10 +412,10 @@
                         item.innerHTML = `
                             <span class="fw-bold">${safeName}</span>
                             <div class="d-flex gap-1">
-                                <a href="/accounting/courier?courier_id=${courierId}&subtab=history" data-turbo="false" class="btn btn-sm btn-outline-primary fw-bold">
+                                <a href="/accounting/courier?courier_id=${encodeURIComponent(courierId)}&subtab=history" data-turbo="false" class="btn btn-sm btn-outline-primary fw-bold">
                                     <i class="fa-solid fa-clock-rotate-left me-1"></i> السجل
                                 </a>
-                                <form method="POST" action="/accounting/courier/${courierId}/restore" class="m-0" data-turbo="false">
+                                <form method="POST" action="/accounting/courier/${encodeURIComponent(courierId)}/restore" class="m-0" data-turbo="false">
                                     <button type="submit" class="btn btn-sm btn-success fw-bold">
                                         <i class="fa-solid fa-rotate-left me-1"></i> استرجاع
                                     </button>
@@ -405,13 +425,14 @@
                         container.prepend(item);
                     }
 
-                    // If the currently viewed courier was just hidden, refresh to show the archived notice cleanly
+                    // If the currently viewed courier was just hidden, refresh cleanly
                     const curInp = document.getElementById('selectedCourierIdInput');
                     if (curInp && String(curInp.value) === String(courierId)) {
                         window.location.href = '/accounting/courier';
                     }
                 } catch (err) {
                     alert('تعذر الاتصال بالخادم، حاول مرة أخرى.');
+                    btn.disabled = false;
                 }
             }
 
