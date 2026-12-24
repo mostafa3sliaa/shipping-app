@@ -2393,3 +2393,66 @@ def test_inline_scanner_respects_active_filters_and_search_input_removed(client)
     r_scan_pr = client.get(f'/api/scan?q={phone_shared}&use_filters=1&cod_price=300')
     assert r_scan_pr.status_code == 200
     assert {o['tracking_number'] for o in r_scan_pr.get_json()['orders']} == {t_wh}
+
+
+def test_courier_archive_and_restore_flow(client):
+    """Archiving a courier hides them from active dropdowns without deleting history, and restoring brings them back."""
+    with app.app_context():
+        c1 = Courier(name='مندوب شغال')
+        c2 = Courier(name='مندوب سابق')
+        comp = Company(name='شركة اختبار')
+        db.session.add_all([c1, c2, comp])
+        db.session.flush()
+        o_hist = Order(
+            tracking_number=f'ARCH-{uuid.uuid4().hex[:5]}',
+            company_id=comp.id,
+            courier_id=c2.id,
+            cod=300.0,
+            shipping_fee=50.0,
+            status='تم التوصيل',
+            courier_settled=True,
+            collected_amount=300.0,
+            courier_fee=30.0
+        )
+        db.session.add(o_hist)
+        db.session.commit()
+        c2_id = c2.id
+        o_hist_id = o_hist.id
+
+    # 1. Both couriers appear in active dropdown initially
+    html_before = client.get('/accounting/courier').get_data(as_text=True)
+    picker_before = html_before.split('id="courierPickerList"')[1].split('id="archivedCouriersModal"')[0]
+    assert 'مندوب شغال' in picker_before
+    assert 'مندوب سابق' in picker_before
+
+    # 2. Archive via AJAX JSON (same as clicking the X button in dropdown)
+    r_arch = client.post(
+        f'/accounting/courier/{c2_id}/archive',
+        headers={'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'}
+    )
+    assert r_arch.status_code == 200
+    assert r_arch.get_json()['ok'] is True
+
+    # 3. Archived courier is hidden from main picker & index datalist, appears in archived modal, and order history is intact
+    html_after = client.get('/accounting/courier').get_data(as_text=True)
+    picker_after = html_after.split('id="courierPickerList"')[1].split('id="archivedCouriersModal"')[0]
+    modal_after = html_after.split('id="archivedCouriersModal"')[1]
+    assert 'مندوب شغال' in picker_after
+    assert 'مندوب سابق' not in picker_after
+    assert 'مندوب سابق' in modal_after
+
+    orders_html = client.get('/?tab=orders').get_data(as_text=True)
+    datalist_html = orders_html.split('id="couriers_list"')[1].split('</datalist>')[0]
+    assert 'مندوب شغال' in datalist_html
+    assert 'مندوب سابق' not in datalist_html
+
+    with app.app_context():
+        assert db.session.get(Order, o_hist_id).courier_id == c2_id
+
+    # 4. Restoring brings courier right back into active dropdown
+    r_rest = client.post(f'/accounting/courier/{c2_id}/restore', follow_redirects=True)
+    assert r_rest.status_code == 200
+    rest_html = r_rest.get_data(as_text=True)
+    picker_rest = rest_html.split('id="courierPickerList"')[1].split('id="archivedCouriersModal"')[0]
+    assert 'مندوب سابق' in picker_rest
+

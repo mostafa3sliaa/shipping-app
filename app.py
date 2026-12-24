@@ -74,6 +74,7 @@ class Courier(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), unique=True, nullable=False)
     phone = db.Column(db.String(150))
+    is_active = db.Column(db.Boolean, default=True)
 
 class CourierSettlement(db.Model):
     __tablename__ = 'courier_settlement'
@@ -332,6 +333,13 @@ with app.app_context():
         if db_url:
             try:
                 db.session.execute(text('ALTER TABLE "order" ADD COLUMN IF NOT EXISTS profit_archived BOOLEAN DEFAULT FALSE;'))
+                db.session.execute(text('ALTER TABLE courier ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;'))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+        else:
+            try:
+                db.session.execute(text('ALTER TABLE courier ADD COLUMN is_active BOOLEAN DEFAULT 1;'))
                 db.session.commit()
             except Exception:
                 db.session.rollback()
@@ -792,7 +800,7 @@ def index():
         total_courier_advances, total_courier_debts, courier_advance_list, courier_debt_list = get_courier_balances_summary()
         total_capital = (treasury_cash + treasury_transfer + total_goods + total_courier_debts) - total_companies_debt - total_courier_advances
         
-        active_couriers = Courier.query.count()
+        active_couriers = Courier.query.filter(or_(Courier.is_active == True, Courier.is_active.is_(None))).count()
         
         region_stats = []
         company_stats = []
@@ -879,7 +887,7 @@ def index():
         duplicate_phones = set()
 
     # Couriers & Companies for Modals
-    couriers = Courier.query.order_by(Courier.name).all()
+    couriers = Courier.query.filter(or_(Courier.is_active == True, Courier.is_active.is_(None))).order_by(Courier.name).all()
     companies = Company.query.order_by(Company.name).all()
     
     # Canonical statuses for modals and forms
@@ -1302,9 +1310,11 @@ def new_order():
     if courier_name:
         courier = Courier.query.filter_by(name=courier_name).first()
         if not courier:
-            courier = Courier(name=courier_name)
+            courier = Courier(name=courier_name, is_active=True)
             db.session.add(courier)
             db.session.flush()
+        elif courier.is_active is False:
+            courier.is_active = True
         courier_id = courier.id
         status = 'مع المندوب'
         
@@ -1782,9 +1792,11 @@ def bulk_action():
     if courier_name:
         courier = Courier.query.filter_by(name=courier_name).first()
         if not courier:
-            courier = Courier(name=courier_name)
+            courier = Courier(name=courier_name, is_active=True)
             db.session.add(courier)
             db.session.flush() # get ID
+        elif courier.is_active is False:
+            courier.is_active = True
             
         for order in orders_to_update:
             if order.courier_settled:
@@ -1914,9 +1926,11 @@ def edit_order(order_id):
         if courier_name:
             c = Courier.query.filter_by(name=courier_name).first()
             if not c:
-                c = Courier(name=courier_name)
+                c = Courier(name=courier_name, is_active=True)
                 db.session.add(c)
                 db.session.flush()
+            elif c.is_active is False:
+                c.is_active = True
             order.courier_id = c.id
             if new_status in ['مخزن', 'جديد بالمخزن']:
                 new_status = 'مع المندوب'
@@ -2010,9 +2024,11 @@ def order_settlement_edit(order_id):
     if courier_name:
         c = Courier.query.filter_by(name=courier_name).first()
         if not c:
-            c = Courier(name=courier_name)
+            c = Courier(name=courier_name, is_active=True)
             db.session.add(c)
             db.session.flush()
+        elif c.is_active is False:
+            c.is_active = True
         order.courier_id = c.id
 
     if status_choice == 'مخزن':
@@ -2538,8 +2554,15 @@ def export_courier_excel(courier_id):
 
 @app.route('/accounting/courier', methods=['GET', 'POST'])
 def courier_accounting():
-    # Fetch all couriers so the user can always find the courier they want
-    couriers = Courier.query.all()
+    # Active couriers for main dropdown + archived/hidden couriers for restore modal
+    couriers = Courier.query.filter(or_(Courier.is_active == True, Courier.is_active.is_(None))).order_by(Courier.name).all()
+    archived_couriers = Courier.query.filter(Courier.is_active == False).order_by(Courier.name).all()
+    open_order_rows = db.session.query(Order.courier_id, db.func.count(Order.id)).filter(
+        Order.courier_id.isnot(None),
+        Order.courier_settled == False,
+        ~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'مخزن'])
+    ).group_by(Order.courier_id).all()
+    courier_open_counts = {cid: int(cnt or 0) for cid, cnt in open_order_rows}
     selected_courier_id = request.args.get('courier_id')
     selected_courier = None
     orders = []
@@ -2790,6 +2813,8 @@ def courier_accounting():
     return render_template(
         'courier_accounting.html', 
         couriers=couriers, 
+        archived_couriers=archived_couriers,
+        courier_open_counts=courier_open_counts,
         selected_courier=selected_courier, 
         orders=orders,
         total_cod=total_cod,
@@ -2879,6 +2904,44 @@ def courier_delete_payment(tx_id):
     db.session.commit()
     flash('تم إلغاء الدفعة وعكس أثرها من الخزينة/المحفظة ورصيد المندوب بنجاح.', 'success')
     return redirect(url_for('courier_accounting', courier_id=courier_id))
+
+
+@app.route('/accounting/courier/<int:courier_id>/archive', methods=['POST'])
+@login_required
+def archive_courier(courier_id):
+    courier = db.session.get(Courier, courier_id)
+    wants_json = request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', '')
+    if not courier:
+        if wants_json:
+            return jsonify({'ok': False, 'error': 'المندوب غير موجود.'}), 404
+        flash('المندوب غير موجود.', 'warning')
+        return redirect(url_for('courier_accounting'))
+
+    courier.is_active = False
+    db.session.commit()
+    if wants_json:
+        return jsonify({'ok': True, 'id': courier.id, 'name': courier.name})
+    flash(f'تم إخفاء المندوب ({courier.name}) من القائمة. يمكنك استرجاعه في أي وقت من زر "المناديب المخفيين".', 'info')
+    return redirect(url_for('courier_accounting'))
+
+
+@app.route('/accounting/courier/<int:courier_id>/restore', methods=['POST'])
+@login_required
+def restore_courier(courier_id):
+    courier = db.session.get(Courier, courier_id)
+    wants_json = request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', '')
+    if not courier:
+        if wants_json:
+            return jsonify({'ok': False, 'error': 'المندوب غير موجود.'}), 404
+        flash('المندوب غير موجود.', 'warning')
+        return redirect(url_for('courier_accounting'))
+
+    courier.is_active = True
+    db.session.commit()
+    if wants_json:
+        return jsonify({'ok': True, 'id': courier.id, 'name': courier.name})
+    flash(f'تم استرجاع المندوب ({courier.name}) إلى القائمة بنجاح.', 'success')
+    return redirect(url_for('courier_accounting', courier_id=courier.id))
 
 @app.route('/api/courier_settlement/<int:settlement_id>')
 def api_courier_settlement(settlement_id):
