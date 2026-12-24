@@ -352,14 +352,7 @@
                 if (e) { e.preventDefault(); e.stopPropagation(); }
                 const courierId = btn ? btn.getAttribute('data-courier-id') : '';
                 const courierName = btn ? (btn.getAttribute('data-courier-name') || '') : '';
-                const openCount = btn ? (parseInt(btn.getAttribute('data-open-count') || '0', 10) || 0) : 0;
                 if (!courierId) return;
-
-                let msg = `إخفاء المندوب "${courierName}" من القائمة؟\n\nلن يتم مسح أي أوردرات أو حسابات قديمة، ويمكنك استرجاعه في أي وقت من زر "المناديب المخفيين".`;
-                if (openCount > 0) {
-                    msg = `تنبيه: المندوب "${courierName}" لا يزال معه ${openCount} أوردر مفتوح!\n\nهل تريد إخفاءه من القائمة؟ (الأوردرات والحسابات ستظل محفوظة ويمكنك استرجاعه في أي وقت).`;
-                }
-                if (!confirm(msg)) return;
 
                 btn.disabled = true;
                 try {
