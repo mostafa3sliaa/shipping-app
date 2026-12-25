@@ -740,7 +740,7 @@
                                 </div>
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="company_id" value="none" id="comp_none" {% if 'none' in selected_companies %}checked{% endif %} onchange="updateFilterDropdownText('company_id')">
-                                    <label class="form-check-label small user-select-none text-muted" for="comp_none">-- بدون شركة --</label>
+                                    <label class="form-check-label small user-select-none text-muted" for="comp_none">-- بدون شركة -- ({{ company_none_count }})</label>
                                 </div>
                                 {% for company in filter_companies %}
                                 <div class="form-check py-1">
@@ -774,7 +774,7 @@
                                 </div>
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="courier_id" value="none" id="cour_none" {% if 'none' in selected_couriers %}checked{% endif %} onchange="updateFilterDropdownText('courier_id')">
-                                    <label class="form-check-label small user-select-none text-muted" for="cour_none">-- بدون مندوب --</label>
+                                    <label class="form-check-label small user-select-none text-muted" for="cour_none">-- بدون مندوب -- ({{ courier_none_count }})</label>
                                 </div>
                                 {% for c in filter_couriers %}
                                 <div class="form-check py-1">
@@ -808,7 +808,7 @@
                                 </div>
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="region" value="none" id="reg_none" {% if 'none' in selected_regions %}checked{% endif %} onchange="updateFilterDropdownText('region')">
-                                    <label class="form-check-label small user-select-none text-muted" for="reg_none">-- بدون منطقة --</label>
+                                    <label class="form-check-label small user-select-none text-muted" for="reg_none">-- بدون منطقة -- ({{ region_none_count }})</label>
                                 </div>
                                 {% for r in filter_regions %}
                                 <div class="form-check py-1">
@@ -842,15 +842,15 @@
                                 </div>
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="all_returns" id="st_all_returns" {% if 'all_returns' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
-                                    <label class="form-check-label small user-select-none text-danger fw-bold" for="st_all_returns">-- كل المرتجعات (الجزئي + المرتجع) --</label>
+                                    <label class="form-check-label small user-select-none text-danger fw-bold" for="st_all_returns">-- كل المرتجعات (الجزئي + المرتجع) -- ({{ status_all_returns_count }})</label>
                                 </div>
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="all_inclusive" id="st_all_inclusive" {% if 'all_inclusive' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
-                                    <label class="form-check-label small user-select-none text-primary fw-bold" for="st_all_inclusive">-- كل الحالات بالكامل --</label>
+                                    <label class="form-check-label small user-select-none text-primary fw-bold" for="st_all_inclusive">-- كل الحالات بالكامل -- ({{ status_all_inclusive_count }})</label>
                                 </div>
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="none" id="st_none" {% if 'none' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
-                                    <label class="form-check-label small user-select-none text-muted" for="st_none">-- بدون حالة --</label>
+                                    <label class="form-check-label small user-select-none text-muted" for="st_none">-- بدون حالة -- ({{ status_none_count }})</label>
                                 </div>
                                 {% for s in filter_statuses %}
                                 <div class="form-check py-1">

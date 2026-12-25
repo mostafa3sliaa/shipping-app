@@ -694,10 +694,13 @@ def test_return_with_shipping_flow(client):
         assert len(txs) == 1
         assert txs[0].amount == 20.0
 
-    # 3. Check company accounting: order is ready under company returns
+    # 3. Check company accounting page loads cleanly & order appears under company returns in orders tab
     res_comp = client.get(f'/accounting/company?company_id={comp_id}')
     assert res_comp.status_code == 200
-    assert 'TRK-RET-SHIP' in res_comp.get_data(as_text=True)
+    assert 'الأوردرات الجاهزة للترحيل لحساب الشركة' not in res_comp.get_data(as_text=True)
+    res_rc = client.get('/?tab=orders&status=مرتجع شركة')
+    assert res_rc.status_code == 200
+    assert 'TRK-RET-SHIP' in res_rc.get_data(as_text=True)
 
 def test_filters_all_none_specific(client):
     with app.app_context():
@@ -2512,5 +2515,118 @@ def test_company_archive_restore_and_removed_settle_section(client):
     rest_html = r_rest.get_data(as_text=True)
     picker_rest = rest_html.split('id="companyPickerList"')[1].split('id="archivedCompaniesModal"')[0]
     assert 'شركة متوقفة' in picker_rest
+
+
+def test_cross_filtered_dropdown_counts_exact_on_every_combination(client):
+    """Every filter dropdown (region, company, courier, status, date, price) must show exact cross-filtered counts."""
+    import re
+    from datetime import datetime
+
+    with app.app_context():
+        c1 = Company(name='شركة أ')
+        c2 = Company(name='شركة ب')
+        cr1 = Courier(name='مندوب 1')
+        cr2 = Courier(name='مندوب 2')
+        db.session.add_all([c1, c2, cr1, cr2])
+        db.session.flush()
+
+        d1 = datetime(2026, 12, 20, 10, 0, 0)
+        d2 = datetime(2026, 12, 21, 14, 0, 0)
+
+        orders = [
+            # Day 1 active (3 orders: 2 معادى, 1 بدون منطقة)
+            Order(tracking_number='XF-1', company_id=c1.id, courier_id=cr1.id, region='معادى', status='مخزن', cod=300.0, shipping_fee=50.0, phone='01099900001', created_at=d1),
+            Order(tracking_number='XF-2', company_id=c1.id, courier_id=cr1.id, region='معادى', status='مع المندوب', cod=500.0, shipping_fee=50.0, phone='01099900001', created_at=d1),
+            Order(tracking_number='XF-3', company_id=c2.id, courier_id=None, region='غير محدد', status='مرتجع', cod=300.0, shipping_fee=50.0, collected_amount=0.0, phone='01099900002', created_at=d1),
+            # Day 1 delivered (excluded from default active view, counted in Status dropdown!)
+            Order(tracking_number='XF-4', company_id=c1.id, courier_id=cr1.id, region='شبرا', status='تم التوصيل', cod=700.0, shipping_fee=50.0, collected_amount=700.0, phone='01099900003', created_at=d1),
+            # Day 2 active (2 orders: 1 بدرشين, 1 معادى)
+            Order(tracking_number='XF-5', company_id=c2.id, courier_id=cr2.id, region='بدرشين', status='مخزن', cod=900.0, shipping_fee=50.0, phone='01099900004', created_at=d2),
+            Order(tracking_number='XF-6', company_id=c2.id, courier_id=cr2.id, region='معادى', status='تسليم جزئي / مرتجع', cod=500.0, shipping_fee=50.0, collected_amount=200.0, phone='01099900005', created_at=d2),
+        ]
+        db.session.add_all(orders)
+        db.session.commit()
+        c1_id, c2_id = c1.id, c2.id
+
+    def extract_dropdown(html, btn_id):
+        chunk = html.split(f'id="{btn_id}"')[1].split('<div class="pt-2 border-top mt-1">')[0]
+        return chunk
+
+    # 1. Filter by Date = 2026-12-20 (3 active orders: XF-1, XF-2, XF-3)
+    html_d1 = client.get('/?tab=orders&order_date=2026-12-20').get_data(as_text=True)
+    reg_d1 = extract_dropdown(html_d1, 'regionDropdownBtn')
+    assert 'معادى (2)' in reg_d1
+    assert '-- بدون منطقة -- (1)' in reg_d1
+    assert 'بدرشين' not in reg_d1
+    assert 'شبرا' not in reg_d1
+
+    price_d1 = extract_dropdown(html_d1, 'priceDropdownBtn')
+    assert '300 ج.م (2)' in price_d1
+    assert '500 ج.م (1)' in price_d1
+    assert '900 ج.م' not in price_d1
+
+    comp_d1 = extract_dropdown(html_d1, 'companyDropdownBtn')
+    assert 'شركة أ (2)' in comp_d1
+    assert 'شركة ب (1)' in comp_d1
+
+    cour_d1 = extract_dropdown(html_d1, 'courierDropdownBtn')
+    assert 'مندوب 1 (2)' in cour_d1
+    assert '-- بدون مندوب -- (1)' in cour_d1
+    assert 'مندوب 2' not in cour_d1
+
+    # Status dropdown excludes status itself -> includes تم التوصيل (1) on Day 1!
+    st_d1 = extract_dropdown(html_d1, 'statusDropdownBtn')
+    assert 'مخزن (1)' in st_d1
+    assert 'مع المندوب (1)' in st_d1
+    assert 'مرتجع (1)' in st_d1
+    assert 'تم التوصيل (1)' in st_d1
+    assert '-- كل الحالات بالكامل -- (4)' in st_d1
+    assert '-- كل المرتجعات (الجزئي + المرتجع) -- (1)' in st_d1
+
+    # Date dropdown excludes date itself -> still shows both active dates for multi-select!
+    dt_d1 = extract_dropdown(html_d1, 'dateDropdownBtn')
+    assert '2026-12-20 (3)' in dt_d1
+    assert '2026-12-21 (2)' in dt_d1
+
+    # 2. Filter by Date = 2026-12-20 AND Region = معادى (2 orders: XF-1, XF-2)
+    html_d1_reg = client.get('/?tab=orders&order_date=2026-12-20&region=معادى').get_data(as_text=True)
+    price_d1_reg = extract_dropdown(html_d1_reg, 'priceDropdownBtn')
+    assert '300 ج.م (1)' in price_d1_reg
+    assert '500 ج.م (1)' in price_d1_reg
+
+    comp_d1_reg = extract_dropdown(html_d1_reg, 'companyDropdownBtn')
+    assert 'شركة أ (2)' in comp_d1_reg
+    assert 'شركة ب' not in comp_d1_reg
+
+    # Date dropdown under Region=معادى shows exact معادى counts per date (Day1: 2, Day2: 1)!
+    dt_reg = extract_dropdown(html_d1_reg, 'dateDropdownBtn')
+    assert '2026-12-20 (2)' in dt_reg
+    assert '2026-12-21 (1)' in dt_reg
+
+    # 3. Filter by Refused Shipping toggle -> only XF-3 (Day1, شركة ب, بدون منطقة, 300)
+    html_ref = client.get('/?tab=orders&refused_shipping=1').get_data(as_text=True)
+    reg_ref = extract_dropdown(html_ref, 'regionDropdownBtn')
+    assert '-- بدون منطقة -- (1)' in reg_ref
+    assert 'معادى' not in reg_ref
+    price_ref = extract_dropdown(html_ref, 'priceDropdownBtn')
+    assert '300 ج.م (1)' in price_ref
+    assert '500 ج.م' not in price_ref
+
+    # 4. Filter by Duplicates toggle -> only XF-1 & XF-2 (shared phone 01099900001: Day1, شركة أ, معادى)
+    html_dup = client.get('/?tab=orders&duplicates=1').get_data(as_text=True)
+    reg_dup = extract_dropdown(html_dup, 'regionDropdownBtn')
+    assert 'معادى (2)' in reg_dup
+    assert '-- بدون منطقة -- (0)' in reg_dup
+    assert 'بدرشين' not in reg_dup
+    assert 'شركة أ (2)' in extract_dropdown(html_dup, 'companyDropdownBtn')
+
+    # 5. Filter by Company = شركة ب + Multi-select Region = معادى & بدرشين (XF-5, XF-6)
+    html_multi = client.get(f'/?tab=orders&company_id={c2_id}&region=معادى&region=بدرشين').get_data(as_text=True)
+    assert '2026-12-21 (2)' in extract_dropdown(html_multi, 'dateDropdownBtn')
+    assert '2026-12-20' not in extract_dropdown(html_multi, 'dateDropdownBtn')
+    assert '500 ج.م (1)' in extract_dropdown(html_multi, 'priceDropdownBtn')
+    assert '900 ج.م (1)' in extract_dropdown(html_multi, 'priceDropdownBtn')
+    assert 'مندوب 2 (2)' in extract_dropdown(html_multi, 'courierDropdownBtn')
+
 
 

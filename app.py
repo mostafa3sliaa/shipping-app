@@ -535,23 +535,27 @@ def _refused_shipping_condition():
     )
 
 
-def _apply_order_filters(query, args_source):
+def _apply_order_filters(query, args_source, exclude=None, precomputed_duplicate_phones=None):
+    excluded = set(exclude or ())
     search_query = (args_source.get('search') or '').strip()
-    selected_companies = _parse_multi_param(args_source, 'company_id', 'company')
-    selected_couriers = _parse_multi_param(args_source, 'courier_id', 'courier')
-    selected_regions = _parse_multi_param(args_source, 'region')
-    selected_statuses = _parse_multi_param(args_source, 'status')
-    selected_dates = _parse_multi_param(args_source, 'order_date')
-    selected_prices = _parse_multi_param(args_source, 'cod_price')
+    selected_companies = [] if 'company' in excluded else _parse_multi_param(args_source, 'company_id', 'company')
+    selected_couriers = [] if 'courier' in excluded else _parse_multi_param(args_source, 'courier_id', 'courier')
+    selected_regions = [] if 'region' in excluded else _parse_multi_param(args_source, 'region')
+    selected_statuses = [] if 'status' in excluded else _parse_multi_param(args_source, 'status')
+    selected_dates = [] if 'date' in excluded else _parse_multi_param(args_source, 'order_date')
+    selected_prices = [] if 'price' in excluded else _parse_multi_param(args_source, 'cod_price')
     filter_duplicates = (args_source.get('duplicates') or '').strip()
     filter_refused_shipping = (args_source.get('refused_shipping') or '').strip()
-    filter_date_from = (args_source.get('date_from') or '').strip()
-    filter_date_to = (args_source.get('date_to') or '').strip()
+    filter_date_from = '' if 'date' in excluded else (args_source.get('date_from') or '').strip()
+    filter_date_to = '' if 'date' in excluded else (args_source.get('date_to') or '').strip()
 
     duplicate_phones = set()
     if filter_duplicates == '1':
-        duplicate_phones_query = db.session.query(Order.phone).group_by(Order.phone).having(db.func.count(Order.id) > 1).all()
-        duplicate_phones = set([r[0] for r in duplicate_phones_query if r[0]])
+        if precomputed_duplicate_phones is not None:
+            duplicate_phones = precomputed_duplicate_phones
+        else:
+            duplicate_phones_query = db.session.query(Order.phone).group_by(Order.phone).having(db.func.count(Order.id) > 1).all()
+            duplicate_phones = set([r[0] for r in duplicate_phones_query if r[0]])
         if duplicate_phones:
             query = query.filter(Order.phone.in_(list(duplicate_phones)))
         else:
@@ -666,26 +670,27 @@ def _apply_order_filters(query, args_source):
         if reg_conds:
             query = query.filter(or_(*reg_conds))
 
-    if selected_statuses:
-        if 'all_inclusive' not in selected_statuses:
-            st_conds = []
-            st_names = []
-            for s in selected_statuses:
-                if s == 'none':
-                    st_conds.append(or_(Order.status.is_(None), Order.status == ''))
-                elif s == 'all_returns':
-                    st_conds.append(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
-                elif s == 'refused_shipping':
-                    st_conds.append(_refused_shipping_condition())
-                else:
-                    st_names.append(s)
-            if st_names:
-                st_conds.append(Order.status.in_(st_names))
-            if st_conds:
-                query = query.filter(or_(*st_conds))
-    else:
-        if not search_query:
-            query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'تم التوصيل']), Order.status.is_(None)))
+    if 'status' not in excluded:
+        if selected_statuses:
+            if 'all_inclusive' not in selected_statuses:
+                st_conds = []
+                st_names = []
+                for s in selected_statuses:
+                    if s == 'none':
+                        st_conds.append(or_(Order.status.is_(None), Order.status == ''))
+                    elif s == 'all_returns':
+                        st_conds.append(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
+                    elif s == 'refused_shipping':
+                        st_conds.append(_refused_shipping_condition())
+                    else:
+                        st_names.append(s)
+                if st_names:
+                    st_conds.append(Order.status.in_(st_names))
+                if st_conds:
+                    query = query.filter(or_(*st_conds))
+        else:
+            if not search_query:
+                query = query.filter(or_(~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'تم التوصيل']), Order.status.is_(None)))
 
     return query, duplicate_phones
 
@@ -904,82 +909,124 @@ def index():
     # All registered regions in DB (for datalists in modals)
     regions = [r[0] for r in db.session.query(Order.region).filter(and_(Order.region.isnot(None), Order.region != '', Order.region != 'غير محدد')).distinct().all()]
 
-    # Filter-specific active entities (exclude empty regions, couriers, companies, and statuses with 0 active orders)
-    if selected_statuses:
-        if 'all_inclusive' in selected_statuses:
-            status_scope = None
-        else:
-            sc_conds = []
-            sc_names = []
-            for s in selected_statuses:
-                if s == 'none':
-                    sc_conds.append(or_(Order.status.is_(None), Order.status == ''))
-                elif s == 'all_returns':
-                    sc_conds.append(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
-                elif s == 'refused_shipping':
-                    sc_conds.append(_refused_shipping_condition())
-                else:
-                    sc_names.append(s)
-            if sc_names:
-                sc_conds.append(Order.status.in_(sc_names))
-            status_scope = or_(*sc_conds) if sc_conds else None
-    else:
-        status_scope = or_(~Order.status.in_(['مرتجع شركة', 'مرتجع شركة جزئي', 'تم التوصيل']), Order.status.is_(None))
+    # Cross-filtered facet counts: each filter dropdown applies ALL other active filters (excluding itself)
+    # so every number inside parentheses matches the exact orders you will get when selecting it.
+    dup_phones_cache = duplicate_phones if filter_duplicates == '1' else None
 
-    # 1. Active Regions (omit empty regions)
-    active_regions_q = db.session.query(Order.region, db.func.count(Order.id))\
-        .filter(and_(Order.region.isnot(None), Order.region != '', Order.region != 'غير محدد'))
-    if status_scope is not None:
-        active_regions_q = active_regions_q.filter(status_scope)
-    filter_regions = [{'name': r[0], 'count': r[1]} for r in active_regions_q.group_by(Order.region).having(db.func.count(Order.id) > 0).order_by(Order.region).all()]
+    # 1. Cross-filtered Regions (all filters EXCEPT region)
+    active_regions_q, _ = _apply_order_filters(
+        db.session.query(Order.region, db.func.count(Order.id)),
+        request.args,
+        exclude={'region'},
+        precomputed_duplicate_phones=dup_phones_cache
+    )
+    reg_rows = active_regions_q.group_by(Order.region).all()
+    region_none_count = 0
+    reg_counts_map = {}
+    for r_val, r_cnt in reg_rows:
+        cnt = int(r_cnt or 0)
+        if cnt <= 0:
+            continue
+        if r_val is None or r_val == '' or r_val == 'غير محدد':
+            region_none_count += cnt
+        else:
+            reg_counts_map[r_val] = reg_counts_map.get(r_val, 0) + cnt
+    filter_regions = [{'name': name, 'count': cnt} for name, cnt in sorted(reg_counts_map.items(), key=lambda x: x[0])]
     for sel_r in selected_regions:
         if sel_r not in ['all', 'none'] and not any(r['name'] == sel_r for r in filter_regions):
             filter_regions.append({'name': sel_r, 'count': 0})
 
-    # 2. Active Couriers (omit empty couriers)
-    active_couriers_q = db.session.query(Courier.id, Courier.name, db.func.count(Order.id))\
-        .join(Order, Courier.id == Order.courier_id)
-    if status_scope is not None:
-        active_couriers_q = active_couriers_q.filter(status_scope)
-    filter_couriers = [{'id': c[0], 'name': c[1], 'count': c[2]} for c in active_couriers_q.group_by(Courier.id, Courier.name).having(db.func.count(Order.id) > 0).order_by(Courier.name).all()]
+    # 2. Cross-filtered Couriers (all filters EXCEPT courier)
+    active_couriers_q, _ = _apply_order_filters(
+        db.session.query(Order.courier_id, Courier.name, db.func.count(Order.id)).outerjoin(Courier, Order.courier_id == Courier.id),
+        request.args,
+        exclude={'courier'},
+        precomputed_duplicate_phones=dup_phones_cache
+    )
+    cour_rows = active_couriers_q.group_by(Order.courier_id, Courier.name).all()
+    courier_none_count = 0
+    filter_couriers = []
+    for c_id, c_name, c_cnt in cour_rows:
+        cnt = int(c_cnt or 0)
+        if cnt <= 0:
+            continue
+        if c_id is None:
+            courier_none_count += cnt
+        else:
+            filter_couriers.append({'id': c_id, 'name': c_name or '', 'count': cnt})
+    filter_couriers.sort(key=lambda x: x['name'])
     for sel_c in selected_couriers:
         if sel_c not in ['all', 'none'] and not any(str(c['id']) == str(sel_c) for c in filter_couriers):
             selected_c = db.session.get(Courier, int(sel_c)) if str(sel_c).isdigit() else None
             if selected_c:
                 filter_couriers.append({'id': selected_c.id, 'name': selected_c.name, 'count': 0})
 
-    # 3. Active Companies (omit empty companies)
-    active_companies_q = db.session.query(Company.id, Company.name, db.func.count(Order.id))\
-        .join(Order, Company.id == Order.company_id)
-    if status_scope is not None:
-        active_companies_q = active_companies_q.filter(status_scope)
-    filter_companies = [{'id': comp[0], 'name': comp[1], 'count': comp[2]} for comp in active_companies_q.group_by(Company.id, Company.name).having(db.func.count(Order.id) > 0).order_by(Company.name).all()]
+    # 3. Cross-filtered Companies (all filters EXCEPT company)
+    active_companies_q, _ = _apply_order_filters(
+        db.session.query(Order.company_id, Company.name, db.func.count(Order.id)).outerjoin(Company, Order.company_id == Company.id),
+        request.args,
+        exclude={'company'},
+        precomputed_duplicate_phones=dup_phones_cache
+    )
+    comp_rows = active_companies_q.group_by(Order.company_id, Company.name).all()
+    company_none_count = 0
+    filter_companies = []
+    for comp_id, comp_name, comp_cnt in comp_rows:
+        cnt = int(comp_cnt or 0)
+        if cnt <= 0:
+            continue
+        if comp_id is None:
+            company_none_count += cnt
+        else:
+            filter_companies.append({'id': comp_id, 'name': comp_name or '', 'count': cnt})
+    filter_companies.sort(key=lambda x: x['name'])
     for sel_comp in selected_companies:
         if sel_comp not in ['all', 'none'] and not any(str(comp['id']) == str(sel_comp) for comp in filter_companies):
             selected_comp = db.session.get(Company, int(sel_comp)) if str(sel_comp).isdigit() else None
             if selected_comp:
                 filter_companies.append({'id': selected_comp.id, 'name': selected_comp.name, 'count': 0})
 
-    # 4. Active Statuses (omit statuses with 0 orders)
-    active_statuses_q = db.session.query(Order.status, db.func.count(Order.id))\
-        .filter(and_(Order.status.isnot(None), Order.status != ''))\
-        .group_by(Order.status).having(db.func.count(Order.id) > 0).all()
+    # 4. Cross-filtered Statuses (all filters EXCEPT status)
+    active_statuses_q, _ = _apply_order_filters(
+        db.session.query(Order.status, db.func.count(Order.id)),
+        request.args,
+        exclude={'status'},
+        precomputed_duplicate_phones=dup_phones_cache
+    )
+    st_rows = active_statuses_q.group_by(Order.status).all()
+    status_none_count = 0
+    status_all_returns_count = 0
+    status_all_inclusive_count = 0
+    named_status_rows = []
+    for st_val, st_cnt in st_rows:
+        cnt = int(st_cnt or 0)
+        if cnt <= 0:
+            continue
+        status_all_inclusive_count += cnt
+        if st_val in ('مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن'):
+            status_all_returns_count += cnt
+        if st_val is None or st_val == '':
+            status_none_count += cnt
+        else:
+            named_status_rows.append((st_val, cnt))
     status_order_map = {'مخزن': 1, 'مع المندوب': 2, 'تم التوصيل': 3, 'تسليم جزئي / مرتجع': 4, 'مرتجع': 5, 'مرتجع شركة': 6, 'مرتجع شركة جزئي': 7, 'مؤجل': 8}
     filter_statuses = [
         {'name': s[0], 'count': s[1]}
-        for s in sorted(active_statuses_q, key=lambda x: status_order_map.get(x[0], 99))
+        for s in sorted(named_status_rows, key=lambda x: status_order_map.get(x[0], 99))
     ]
     for sel_s in selected_statuses:
         if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping'] and not any(s['name'] == sel_s for s in filter_statuses):
             filter_statuses.append({'name': sel_s, 'count': 0})
 
-    # 5. Active Dates (existing order dates, newest first)
-    active_dates_q = db.session.query(db.func.date(Order.created_at), db.func.count(Order.id))\
-        .filter(Order.created_at.isnot(None))
-    if status_scope is not None:
-        active_dates_q = active_dates_q.filter(status_scope)
+    # 5. Cross-filtered Dates (all filters EXCEPT date)
+    active_dates_q, _ = _apply_order_filters(
+        db.session.query(db.func.date(Order.created_at), db.func.count(Order.id)).filter(Order.created_at.isnot(None)),
+        request.args,
+        exclude={'date'},
+        precomputed_duplicate_phones=dup_phones_cache
+    )
     filter_dates = [
-        {'date': str(d[0]), 'count': d[1]}
+        {'date': str(d[0]), 'count': int(d[1] or 0)}
         for d in active_dates_q.group_by(db.func.date(Order.created_at))
             .having(db.func.count(Order.id) > 0)
             .order_by(db.func.date(Order.created_at).desc()).all()
@@ -989,19 +1036,31 @@ def index():
         if not any(d['date'] == sel_d for d in filter_dates):
             filter_dates.append({'date': sel_d, 'count': 0})
 
-    # 6. Active Prices / COD (existing order prices, ascending)
-    active_prices_q = db.session.query(Order.cod, db.func.count(Order.id))\
-        .filter(Order.cod.isnot(None))
-    if status_scope is not None:
-        active_prices_q = active_prices_q.filter(status_scope)
-    filter_prices = []
+    # 6. Cross-filtered Prices / COD (all filters EXCEPT price)
+    active_prices_q, _ = _apply_order_filters(
+        db.session.query(Order.cod, db.func.count(Order.id)).filter(Order.cod.isnot(None)),
+        request.args,
+        exclude={'price'},
+        precomputed_duplicate_phones=dup_phones_cache
+    )
+    price_map = {}
     for p_val, p_cnt in active_prices_q.group_by(Order.cod).having(db.func.count(Order.id) > 0).order_by(Order.cod.asc()).all():
         f_val = float(p_val)
         val_str = str(int(f_val)) if f_val.is_integer() else str(round(f_val, 2))
-        filter_prices.append({'value': val_str, 'count': p_cnt})
+        price_map[val_str] = price_map.get(val_str, 0) + int(p_cnt or 0)
+    filter_prices = [{'value': k, 'count': v} for k, v in sorted(price_map.items(), key=lambda x: float(x[0]))]
+    norm_selected_prices = []
     for sel_p in selected_prices:
-        if not any(p['value'] == sel_p for p in filter_prices):
-            filter_prices.append({'value': sel_p, 'count': 0})
+        try:
+            fp = float(sel_p)
+            norm_p = str(int(fp)) if fp.is_integer() else str(round(fp, 2))
+        except ValueError:
+            norm_p = sel_p
+        if norm_p not in norm_selected_prices:
+            norm_selected_prices.append(norm_p)
+        if not any(p['value'] == norm_p for p in filter_prices):
+            filter_prices.append({'value': norm_p, 'count': 0})
+    selected_prices = norm_selected_prices
     
     # Scanned order logic
     scanned_orders = []
@@ -1073,6 +1132,12 @@ def index():
                            filter_couriers=filter_couriers,
                            filter_regions=filter_regions,
                            filter_statuses=filter_statuses,
+                           company_none_count=company_none_count,
+                           courier_none_count=courier_none_count,
+                           region_none_count=region_none_count,
+                           status_none_count=status_none_count,
+                           status_all_returns_count=status_all_returns_count,
+                           status_all_inclusive_count=status_all_inclusive_count,
                            partial_goods=partial_goods,
                            active_tab=active_tab,
                            scanned_orders=scanned_orders,
