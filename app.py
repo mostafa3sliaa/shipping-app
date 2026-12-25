@@ -69,6 +69,7 @@ def load_user(user_id):
 class Company(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), unique=True, nullable=False)
+    is_active = db.Column(db.Boolean, default=True)
 
 class Courier(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -334,12 +335,18 @@ with app.app_context():
             try:
                 db.session.execute(text('ALTER TABLE "order" ADD COLUMN IF NOT EXISTS profit_archived BOOLEAN DEFAULT FALSE;'))
                 db.session.execute(text('ALTER TABLE courier ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;'))
+                db.session.execute(text('ALTER TABLE company ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;'))
                 db.session.commit()
             except Exception:
                 db.session.rollback()
         else:
             try:
                 db.session.execute(text('ALTER TABLE courier ADD COLUMN is_active BOOLEAN DEFAULT 1;'))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+            try:
+                db.session.execute(text('ALTER TABLE company ADD COLUMN is_active BOOLEAN DEFAULT 1;'))
                 db.session.commit()
             except Exception:
                 db.session.rollback()
@@ -888,7 +895,7 @@ def index():
 
     # Couriers & Companies for Modals
     couriers = Courier.query.filter(or_(Courier.is_active == True, Courier.is_active.is_(None))).order_by(Courier.name).all()
-    companies = Company.query.order_by(Company.name).all()
+    companies = Company.query.filter(or_(Company.is_active == True, Company.is_active.is_(None))).order_by(Company.name).all()
     
     # Canonical statuses for modals and forms
     all_statuses = ['مخزن', 'مع المندوب', 'تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع', 'مرتجع شركة', 'مرتجع شركة جزئي', 'مؤجل']
@@ -1299,9 +1306,11 @@ def new_order():
     if company_name:
         company = Company.query.filter_by(name=company_name).first()
         if not company:
-            company = Company(name=company_name)
+            company = Company(name=company_name, is_active=True)
             db.session.add(company)
             db.session.flush()
+        elif company.is_active is False:
+            company.is_active = True
         company_id = company.id
 
     courier_name = request.form.get('courier_name', '').strip()
@@ -1425,8 +1434,11 @@ def upload_file():
             # Find or create the company provided by the user
             company = Company.query.filter_by(name=company_name_input).first()
             if not company:
-                company = Company(name=company_name_input)
+                company = Company(name=company_name_input, is_active=True)
                 db.session.add(company)
+                db.session.commit()
+            elif company.is_active is False:
+                company.is_active = True
                 db.session.commit()
 
             batch_id = str(uuid.uuid4().hex[:8])
@@ -1899,9 +1911,11 @@ def edit_order(order_id):
     if company_name:
         c = Company.query.filter_by(name=company_name).first()
         if not c:
-            c = Company(name=company_name)
+            c = Company(name=company_name, is_active=True)
             db.session.add(c)
             db.session.flush()
+        elif c.is_active is False:
+            c.is_active = True
         order.company_id = c.id
     else:
         order.company_id = None
@@ -2137,12 +2151,17 @@ def create_company():
             
         existing = Company.query.filter(db.func.lower(Company.name) == company_name.lower()).first()
         if existing:
-            flash(f'الشركة "{existing.name}" مسجلة بالفعل في السيستم!', 'info')
+            if existing.is_active is False:
+                existing.is_active = True
+                db.session.commit()
+                flash(f'تم استرجاع الشركة "{existing.name}" من الشركات المخفية إلى القائمة بنجاح!', 'success')
+            else:
+                flash(f'الشركة "{existing.name}" مسجلة بالفعل في السيستم!', 'info')
             if redirect_to == 'company_accounting':
                 return redirect(url_for('company_accounting', company_id=existing.id))
             return redirect(url_for('index', tab='orders'))
             
-        new_company = Company(name=company_name)
+        new_company = Company(name=company_name, is_active=True)
         db.session.add(new_company)
         db.session.commit()
         
@@ -2157,7 +2176,8 @@ def create_company():
 
 @app.route('/accounting/company', methods=['GET', 'POST'])
 def company_accounting():
-    companies = Company.query.order_by(Company.name).all()
+    companies = Company.query.filter(or_(Company.is_active == True, Company.is_active.is_(None))).order_by(Company.name).all()
+    archived_companies = Company.query.filter(Company.is_active == False).order_by(Company.name).all()
     selected_company_id = request.args.get('company_id')
     selected_company = None
     orders = []
@@ -2240,6 +2260,7 @@ def company_accounting():
     return render_template(
         'company_accounting.html', 
         companies=companies, 
+        archived_companies=archived_companies,
         selected_company=selected_company, 
         orders=orders,
         company_debt=company_debt,
@@ -2252,6 +2273,44 @@ def company_accounting():
         company_balance=company_balance,
         transactions=transactions
     )
+
+
+@app.route('/accounting/company/<int:company_id>/archive', methods=['POST'])
+@login_required
+def archive_company(company_id):
+    company = db.session.get(Company, company_id)
+    wants_json = request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', '')
+    if not company:
+        if wants_json:
+            return jsonify({'ok': False, 'error': 'الشركة غير موجودة.'}), 404
+        flash('الشركة غير موجودة.', 'warning')
+        return redirect(url_for('company_accounting'))
+
+    company.is_active = False
+    db.session.commit()
+    if wants_json:
+        return jsonify({'ok': True, 'id': company.id, 'name': company.name})
+    flash(f'تم إخفاء الشركة ({company.name}) من القائمة. يمكنك استرجاعها في أي وقت من زر "الشركات المخفية".', 'info')
+    return redirect(url_for('company_accounting'))
+
+
+@app.route('/accounting/company/<int:company_id>/restore', methods=['POST'])
+@login_required
+def restore_company(company_id):
+    company = db.session.get(Company, company_id)
+    wants_json = request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', '')
+    if not company:
+        if wants_json:
+            return jsonify({'ok': False, 'error': 'الشركة غير موجودة.'}), 404
+        flash('الشركة غير موجودة.', 'warning')
+        return redirect(url_for('company_accounting'))
+
+    company.is_active = True
+    db.session.commit()
+    if wants_json:
+        return jsonify({'ok': True, 'id': company.id, 'name': company.name})
+    flash(f'تم استرجاع الشركة ({company.name}) إلى القائمة بنجاح.', 'success')
+    return redirect(url_for('company_accounting', company_id=company.id))
 
 @app.route('/api/company/<int:company_id>/pay', methods=['POST'])
 def company_pay(company_id):

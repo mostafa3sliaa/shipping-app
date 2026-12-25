@@ -2456,3 +2456,61 @@ def test_courier_archive_and_restore_flow(client):
     picker_rest = rest_html.split('id="courierPickerList"')[1].split('id="archivedCouriersModal"')[0]
     assert 'مندوب سابق' in picker_rest
 
+
+def test_company_archive_restore_and_removed_settle_section(client):
+    """Company accounting hides the ready-to-settle orders section and supports instant X archive + searchable restore."""
+    with app.app_context():
+        c1 = Company(name='شركة شغالة')
+        c2 = Company(name='شركة متوقفة')
+        db.session.add_all([c1, c2])
+        db.session.flush()
+        o_hist = Order(
+            tracking_number=f'CARCH-{uuid.uuid4().hex[:5]}',
+            company_id=c2.id,
+            cod=500.0,
+            shipping_fee=50.0,
+            status='تم التوصيل',
+            collected_amount=500.0,
+            company_settled=False
+        )
+        db.session.add(o_hist)
+        db.session.commit()
+        c2_id = c2.id
+        o_hist_id = o_hist.id
+
+    # 1. Both companies appear in active picker & ready-to-settle section is removed
+    html_before = client.get(f'/accounting/company?company_id={c2_id}').get_data(as_text=True)
+    assert 'الأوردرات الجاهزة للترحيل لحساب الشركة' not in html_before
+    assert 'id="companyPickerSearch"' in html_before
+    assert 'id="archivedCompaniesSearch"' in html_before
+    picker_before = html_before.split('id="companyPickerList"')[1].split('id="archivedCompaniesModal"')[0]
+    assert 'شركة شغالة' in picker_before
+    assert 'شركة متوقفة' in picker_before
+
+    # 2. Archive via AJAX JSON
+    r_arch = client.post(
+        f'/accounting/company/{c2_id}/archive',
+        headers={'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'}
+    )
+    assert r_arch.status_code == 200
+    assert r_arch.get_json()['ok'] is True
+
+    # 3. Archived company hidden from picker, shown in archived modal, orders preserved
+    html_after = client.get('/accounting/company').get_data(as_text=True)
+    picker_after = html_after.split('id="companyPickerList"')[1].split('id="archivedCompaniesModal"')[0]
+    modal_after = html_after.split('id="archivedCompaniesModal"')[1]
+    assert 'شركة شغالة' in picker_after
+    assert 'شركة متوقفة' not in picker_after
+    assert 'شركة متوقفة' in modal_after
+
+    with app.app_context():
+        assert db.session.get(Order, o_hist_id).company_id == c2_id
+
+    # 4. Restore brings company back
+    r_rest = client.post(f'/accounting/company/{c2_id}/restore', follow_redirects=True)
+    assert r_rest.status_code == 200
+    rest_html = r_rest.get_data(as_text=True)
+    picker_rest = rest_html.split('id="companyPickerList"')[1].split('id="archivedCompaniesModal"')[0]
+    assert 'شركة متوقفة' in picker_rest
+
+

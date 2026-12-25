@@ -42,26 +42,372 @@
     </div>
     <div class="card-body p-4">
         
-        <div class="row align-items-end mb-5 bg-light p-3 rounded border">
-            <div class="col-md-6 mb-3 mb-md-0">
-                <form method="GET" action="{{ url_for('company_accounting') }}">
-                    <label class="form-label fw-bold text-muted">اختر الشركة / التاجر:</label>
-                    <select name="company_id" class="form-select fw-bold" required onchange="this.form.submit()">
-                        <option value="">-- اختر الشركة --</option>
-                        {% for c in companies %}
-                        <option value="{{ c.id }}" {% if selected_company and selected_company.id == c.id %}selected{% endif %}>
-                            {{ c.name }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </form>
+        <style>
+            .company-picker-wrapper {
+                position: relative;
+            }
+            .company-picker-toggle {
+                background-color: #fff;
+                border: 1px solid #ced4da;
+                border-radius: 0.375rem;
+                padding: 0.48rem 0.85rem;
+                width: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                font-weight: 700;
+                color: #212529;
+                cursor: pointer;
+                text-align: right;
+            }
+            .company-picker-toggle:hover, .company-picker-toggle:focus {
+                border-color: #0dcaf0;
+                box-shadow: 0 0 0 0.2rem rgba(13, 202, 240, 0.25);
+                outline: none;
+            }
+            #companyPickerMenu {
+                position: absolute;
+                top: calc(100% + 4px);
+                right: 0;
+                left: 0;
+                z-index: 1070;
+                background: #fff;
+                border: 1px solid rgba(0, 0, 0, 0.14);
+                border-radius: 10px;
+                box-shadow: 0 10px 25px rgba(0, 0, 0, 0.14);
+                display: none;
+                overflow: hidden;
+            }
+            #companyPickerMenu.show {
+                display: block;
+            }
+            .company-picker-list {
+                max-height: calc(100vh - 220px);
+                overflow-y: auto;
+            }
+            .company-picker-item {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                padding: 7px 10px;
+                border-bottom: 1px solid #f1f3f5;
+                transition: background-color 0.12s ease;
+            }
+            .company-picker-item:last-child {
+                border-bottom: none;
+            }
+            .company-picker-item:hover {
+                background-color: #e8f8fd;
+            }
+            .company-picker-item.is-selected {
+                background-color: #cff4fc;
+            }
+            .company-picker-select-btn {
+                background: none;
+                border: none;
+                padding: 2px 0;
+                text-align: right;
+                flex: 1;
+                min-width: 0;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                font-weight: 700;
+                color: #212529;
+                cursor: pointer;
+            }
+            .company-hide-x-btn {
+                width: 26px;
+                height: 26px;
+                border-radius: 6px;
+                border: 1px solid rgba(220, 53, 69, 0.28);
+                background: rgba(220, 53, 69, 0.08);
+                color: #dc3545;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 0.85rem;
+                font-weight: 700;
+                line-height: 1;
+                flex-shrink: 0;
+                cursor: pointer;
+                transition: all 0.15s ease;
+            }
+            .company-hide-x-btn:hover {
+                background: #dc3545;
+                color: #fff;
+                border-color: #dc3545;
+            }
+        </style>
+
+        <form method="GET" action="{{ url_for('company_accounting') }}" class="row g-2 align-items-end mb-4 bg-light p-3 rounded border" id="companySelectForm" data-turbo="false">
+            <input type="hidden" name="company_id" id="selectedCompanyIdInput" value="{{ selected_company.id if selected_company else '' }}">
+            <div class="col-md-6 col-lg-5">
+                <label class="form-label fw-bold text-muted"><i class="fa-solid fa-building me-1 text-info"></i> اختر الشركة / التاجر:</label>
+                <div class="company-picker-wrapper" id="companyPickerWrapper">
+                    <button type="button" class="company-picker-toggle" id="companyPickerToggleBtn" onclick="window.toggleCompanyPicker(event)">
+                        <span id="companyPickerLabel" class="text-truncate">
+                            {% if selected_company %}
+                                {{ selected_company.name }}{% if selected_company.is_active is sameas false %} <span class="badge bg-secondary ms-1">مخفية</span>{% endif %}
+                            {% else %}
+                                -- اختر الشركة --
+                            {% endif %}
+                        </span>
+                        <i class="fa-solid fa-chevron-down text-muted small ms-2"></i>
+                    </button>
+
+                    <div id="companyPickerMenu" onclick="event.stopPropagation()">
+                        <div class="p-2 border-bottom bg-light">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-white border-end-0"><i class="fa-solid fa-magnifying-glass text-muted"></i></span>
+                                <input type="text" id="companyPickerSearch" class="form-control border-start-0 fw-bold" placeholder="ابحث باسم الشركة..." oninput="window.filterCompanyPickerList(this.value)" autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="company-picker-list" id="companyPickerList">
+                            {% for c in companies %}
+                            <div class="company-picker-item {% if selected_company and selected_company.id == c.id %}is-selected{% endif %}" data-company-id="{{ c.id }}" data-company-name="{{ c.name|lower }}">
+                                <button type="button" class="company-picker-select-btn" onclick="window.selectCompanyFromPicker({{ c.id }})">
+                                    <span class="text-truncate">{{ c.name }}</span>
+                                </button>
+                                <button type="button" class="company-hide-x-btn" title="إخفاء الشركة {{ c.name }} من القائمة" data-company-id="{{ c.id }}" data-company-name="{{ c.name }}" onclick="window.archiveCompanyFromDropdown(event, this)">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                            </div>
+                            {% else %}
+                            <div class="p-3 text-center text-muted small" id="companyPickerEmptyMsg">لا توجد شركات نشطة حالياً</div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div class="col-md-6 text-md-start">
-                <button type="button" class="btn btn-success fw-bold rounded-pill px-4 shadow-sm" data-bs-toggle="modal" data-bs-target="#newCompanyModal">
-                    <i class="fa-solid fa-plus me-1"></i> إضافة شركة جديدة (غير موجودة)
+            <div class="col-6 col-md-3 col-lg-3">
+                <button type="button" class="btn btn-outline-secondary fw-bold w-100" data-bs-toggle="modal" data-bs-target="#archivedCompaniesModal">
+                    <i class="fa-solid fa-box-archive me-1"></i> الشركات المخفية
+                    <span class="badge bg-secondary ms-1" id="archivedCompaniesCountBadge">{{ archived_companies|length }}</span>
                 </button>
             </div>
+            <div class="col-6 col-md-3 col-lg-4 text-md-start">
+                <button type="button" class="btn btn-success fw-bold rounded-pill px-3 shadow-sm w-100" data-bs-toggle="modal" data-bs-target="#newCompanyModal">
+                    <i class="fa-solid fa-plus me-1"></i> إضافة شركة جديدة
+                </button>
+            </div>
+        </form>
+
+        {% if selected_company and selected_company.is_active is sameas false %}
+        <div class="alert alert-warning d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3 mb-4 shadow-sm">
+            <div class="fw-bold small">
+                <i class="fa-solid fa-eye-slash me-1"></i> الشركة <strong>{{ selected_company.name }}</strong> مخفية حالياً من قائمة الاختيار (حساباتها وسجلها محفوظين بالكامل).
+            </div>
+            <form method="POST" action="{{ url_for('restore_company', company_id=selected_company.id) }}" class="m-0" data-turbo="false">
+                <button type="submit" class="btn btn-sm btn-success fw-bold">
+                    <i class="fa-solid fa-rotate-left me-1"></i> استرجاع للقائمة
+                </button>
+            </form>
         </div>
+        {% endif %}
+
+        <!-- Archived Companies Restore Modal -->
+        <div class="modal fade" id="archivedCompaniesModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content border-0 shadow">
+                    <div class="modal-header bg-dark text-white">
+                        <h6 class="modal-title fw-bold"><i class="fa-solid fa-box-archive me-2 text-info"></i> الشركات المخفية (أرشيف الشركات)</h6>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body p-3">
+                        <p class="small text-muted mb-3">
+                            <i class="fa-solid fa-circle-info me-1 text-primary"></i>
+                            الشركة المخفية لا تُحذف من السيستم، وكل أوردراتها وحساباتها السابقة محفوظة بالكامل. يمكنك استرجاعها للقائمة في أي وقت بضغطة واحدة.
+                        </p>
+                        <div class="input-group input-group-sm mb-3">
+                            <span class="input-group-text bg-light"><i class="fa-solid fa-magnifying-glass text-muted"></i></span>
+                            <input type="text" id="archivedCompaniesSearch" class="form-control fw-bold" placeholder="ابحث باسم الشركة المخفية..." oninput="window.filterArchivedCompaniesList(this.value)" autocomplete="off">
+                        </div>
+                        <div id="archivedCompaniesListContainer" class="list-group" style="max-height: 55vh; overflow-y: auto;">
+                            {% for ac in archived_companies %}
+                            <div class="list-group-item d-flex justify-content-between align-items-center gap-2 archived-company-item" data-archived-id="{{ ac.id }}" data-archived-name="{{ ac.name|lower }}">
+                                <span class="fw-bold">{{ ac.name }}</span>
+                                <div class="d-flex gap-1">
+                                    <a href="{{ url_for('company_accounting', company_id=ac.id) }}" data-turbo="false" class="btn btn-sm btn-outline-info fw-bold">
+                                        <i class="fa-solid fa-file-invoice-dollar me-1"></i> الحساب
+                                    </a>
+                                    <form method="POST" action="{{ url_for('restore_company', company_id=ac.id) }}" class="m-0" data-turbo="false">
+                                        <button type="submit" class="btn btn-sm btn-success fw-bold">
+                                            <i class="fa-solid fa-rotate-left me-1"></i> استرجاع
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                            {% else %}
+                            <div class="text-center text-muted py-3 small" id="noArchivedCompaniesMsg">لا توجد شركات مخفية حالياً.</div>
+                            {% endfor %}
+                            <div class="text-center text-muted py-3 small d-none" id="noArchivedCompanySearchMatchMsg">لا توجد شركة مخفية بهذا الاسم.</div>
+                        </div>
+                    </div>
+                    <div class="modal-footer py-2 bg-light">
+                        <button type="button" class="btn btn-sm btn-secondary fw-bold" data-bs-dismiss="modal">إغلاق</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script>
+            window.toggleCompanyPicker = function(e) {
+                if (e) { e.preventDefault(); e.stopPropagation(); }
+                const menu = document.getElementById('companyPickerMenu');
+                if (!menu) return;
+                const isOpen = menu.classList.toggle('show');
+                if (isOpen) {
+                    const listEl = document.getElementById('companyPickerList');
+                    if (listEl) {
+                        const rect = menu.getBoundingClientRect();
+                        const avail = Math.floor(window.innerHeight - rect.top - 70);
+                        listEl.style.maxHeight = Math.max(240, avail) + 'px';
+                    }
+                    const searchInput = document.getElementById('companyPickerSearch');
+                    if (searchInput) {
+                        searchInput.value = '';
+                        window.filterCompanyPickerList('');
+                        setTimeout(() => searchInput.focus(), 30);
+                    }
+                }
+            };
+
+            window.filterCompanyPickerList = function(query) {
+                const q = (query || '').trim().toLowerCase();
+                const items = document.querySelectorAll('#companyPickerList .company-picker-item');
+                items.forEach(item => {
+                    const name = (item.getAttribute('data-company-name') || '').toLowerCase();
+                    item.style.display = (!q || name.includes(q)) ? 'flex' : 'none';
+                });
+            };
+
+            window.filterArchivedCompaniesList = function(query) {
+                const q = (query || '').trim().toLowerCase();
+                const items = document.querySelectorAll('#archivedCompaniesListContainer .archived-company-item');
+                let visibleCount = 0;
+                items.forEach(item => {
+                    const name = (item.getAttribute('data-archived-name') || '').toLowerCase();
+                    const match = (!q || name.includes(q));
+                    item.classList.toggle('d-none', !match);
+                    if (match) visibleCount++;
+                });
+                const noMatchEl = document.getElementById('noArchivedCompanySearchMatchMsg');
+                if (noMatchEl) {
+                    noMatchEl.classList.toggle('d-none', !(items.length > 0 && visibleCount === 0));
+                }
+            };
+
+            const archivedCompModalEl = document.getElementById('archivedCompaniesModal');
+            if (archivedCompModalEl) {
+                archivedCompModalEl.addEventListener('shown.bs.modal', function() {
+                    const inp = document.getElementById('archivedCompaniesSearch');
+                    if (inp) {
+                        inp.value = '';
+                        window.filterArchivedCompaniesList('');
+                        inp.focus();
+                    }
+                });
+            }
+
+            window.selectCompanyFromPicker = function(companyId) {
+                const inp = document.getElementById('selectedCompanyIdInput');
+                const form = document.getElementById('companySelectForm');
+                if (inp && form) {
+                    inp.value = companyId;
+                    form.submit();
+                }
+            };
+
+            window.archiveCompanyFromDropdown = async function(e, btn) {
+                if (e) { e.preventDefault(); e.stopPropagation(); }
+                const companyId = btn ? btn.getAttribute('data-company-id') : '';
+                const companyName = btn ? (btn.getAttribute('data-company-name') || '') : '';
+                if (!companyId) return;
+
+                btn.disabled = true;
+                try {
+                    const resp = await fetch(`/accounting/company/${encodeURIComponent(companyId)}/archive`, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'application/json'
+                        }
+                    });
+                    const contentType = resp.headers.get('content-type') || '';
+                    if (!contentType.includes('application/json')) {
+                        alert('انتهت الجلسة أو تعذر تنفيذ الطلب، أعد تحميل الصفحة وجرب تاني.');
+                        btn.disabled = false;
+                        return;
+                    }
+                    const data = await resp.json();
+                    if (!resp.ok || !data.ok) {
+                        alert(data.error || 'حدث خطأ أثناء إخفاء الشركة.');
+                        btn.disabled = false;
+                        return;
+                    }
+
+                    const row = document.querySelector(`#companyPickerList .company-picker-item[data-company-id="${companyId}"]`);
+                    if (row) row.remove();
+
+                    const listEl = document.getElementById('companyPickerList');
+                    if (listEl && listEl.querySelectorAll('.company-picker-item').length === 0) {
+                        listEl.innerHTML = '<div class="p-3 text-center text-muted small" id="companyPickerEmptyMsg">لا توجد شركات نشطة حالياً</div>';
+                    }
+
+                    const badge = document.getElementById('archivedCompaniesCountBadge');
+                    if (badge) {
+                        badge.textContent = String((parseInt(badge.textContent || '0', 10) || 0) + 1);
+                    }
+
+                    const container = document.getElementById('archivedCompaniesListContainer');
+                    if (container) {
+                        const emptyMsg = document.getElementById('noArchivedCompaniesMsg');
+                        if (emptyMsg) emptyMsg.remove();
+                        const item = document.createElement('div');
+                        item.className = 'list-group-item d-flex justify-content-between align-items-center gap-2 archived-company-item';
+                        item.setAttribute('data-archived-id', String(companyId));
+                        item.setAttribute('data-archived-name', String(companyName).toLowerCase());
+                        const safeName = String(companyName).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        item.innerHTML = `
+                            <span class="fw-bold">${safeName}</span>
+                            <div class="d-flex gap-1">
+                                <a href="/accounting/company?company_id=${encodeURIComponent(companyId)}" data-turbo="false" class="btn btn-sm btn-outline-info fw-bold">
+                                    <i class="fa-solid fa-file-invoice-dollar me-1"></i> الحساب
+                                </a>
+                                <form method="POST" action="/accounting/company/${encodeURIComponent(companyId)}/restore" class="m-0" data-turbo="false">
+                                    <button type="submit" class="btn btn-sm btn-success fw-bold">
+                                        <i class="fa-solid fa-rotate-left me-1"></i> استرجاع
+                                    </button>
+                                </form>
+                            </div>
+                        `;
+                        container.prepend(item);
+                    }
+
+                    const curInp = document.getElementById('selectedCompanyIdInput');
+                    if (curInp && String(curInp.value) === String(companyId)) {
+                        window.location.href = '/accounting/company';
+                    }
+                } catch (err) {
+                    alert('تعذر الاتصال بالخادم، حاول مرة أخرى.');
+                    btn.disabled = false;
+                }
+            };
+
+            if (!window._companyPickerOutsideAttached) {
+                window._companyPickerOutsideAttached = true;
+                document.addEventListener('click', function(e) {
+                    if (!e.target.closest('#companyPickerWrapper')) {
+                        const menu = document.getElementById('companyPickerMenu');
+                        if (menu) menu.classList.remove('show');
+                    }
+                });
+            }
+        </script>
 
         {% if selected_company %}
             
@@ -209,72 +555,6 @@
                     </div>
                 </div>
             </div>
-
-            <hr class="my-4">
-
-            <h5 class="fw-bold mb-3 text-info">الأوردرات الجاهزة للترحيل لحساب الشركة</h5>
-            {% if orders %}
-                <form method="POST" action="{{ url_for('company_accounting', company_id=selected_company.id) }}">
-                    <input type="hidden" name="action" value="settle">
-                    
-                    <div class="table-responsive mb-4">
-                        <table class="table table-hover align-middle border">
-                            <thead class="table-light">
-                                <tr>
-                                    <th width="5%">
-                                        <input class="form-check-input" type="checkbox" id="selectAll" onchange="toggleAll(this)">
-                                    </th>
-                                    <th>البوليصة</th>
-                                    <th>العميل</th>
-                                    <th>الحالة</th>
-                                    <th>مبلغ التحصيل (الفعلي)</th>
-                                    <th>رسوم الشحن</th>
-                                    <th>الصافي للشركة</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for order in orders %}
-                                <tr>
-                                    <td>
-                                        <input class="form-check-input order-checkbox" type="checkbox" name="order_{{ order.id }}">
-                                    </td>
-                                    <td class="fw-bold font-monospace">{{ order.tracking_number }}</td>
-                                    <td>{{ order.client_name }}</td>
-                                    <td>
-                                        <span class="badge rounded-pill bg-{{ 'success' if order.status == 'تم التوصيل' else 'danger' if order.status == 'مرتجع' else 'warning' }}">
-                                            {{ order.status }}
-                                        </span>
-                                    </td>
-                                    <td class="text-success fw-bold">{{ order.collected_amount or 0 }} ج.م</td>
-                                    <td class="text-danger fw-bold">{{ order.shipping_fee or 0 }} ج.م</td>
-                                    <td class="fw-bold fs-6 text-primary">{{ (order.collected_amount or 0) - (order.shipping_fee or 0) }} ج.م</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <button type="submit" class="btn btn-info btn-lg w-100 fw-bold text-white shadow-sm" onclick="return confirm('سيتم إضافة صافي الأوردرات المحددة إلى رصيد الشركة. هل أنت متأكد؟');">
-                        <i class="fa-solid fa-file-invoice-dollar me-2"></i> ترحيل الأوردرات المحددة لحساب الشركة
-                    </button>
-                </form>
-                
-                <script>
-                    function toggleAll(source) {
-                        checkboxes = document.querySelectorAll('.order-checkbox');
-                        for(var i=0, n=checkboxes.length;i<n;i++) {
-                            checkboxes[i].checked = source.checked;
-                        }
-                    }
-                </script>
-
-            {% else %}
-                <div class="alert alert-secondary text-center py-4 rounded-4">
-                    <i class="fa-solid fa-check-double fa-3x text-success mb-3 opacity-50"></i>
-                    <h5 class="fw-bold">لا يوجد أوردرات معلقة للترحيل.</h5>
-                    <p class="mb-0">تم ترحيل جميع الأوردرات المنتهية لحساب الشركة.</p>
-                </div>
-            {% endif %}
             
             {% endif %}
     </div>
