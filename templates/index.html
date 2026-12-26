@@ -733,7 +733,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto; z-index: 1055;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: calc(100vh - 180px); overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر الشركات</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('company_id')">مسح</a>
@@ -748,7 +748,7 @@
                                     <label class="form-check-label small user-select-none" for="comp_{{ company.id }}">{{ company.name }} ({{ company.count }})</label>
                                 </div>
                                 {% endfor %}
-                                <div class="pt-2 border-top mt-1">
+                                <div class="pt-2 pb-1 border-top mt-1 bg-white" style="position: sticky; bottom: -8px;">
                                     <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
                                 </div>
                             </div>
@@ -767,7 +767,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto; z-index: 1055;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: calc(100vh - 180px); overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر المناديب</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('courier_id')">مسح</a>
@@ -782,7 +782,7 @@
                                     <label class="form-check-label small user-select-none" for="cour_{{ c.id }}">{{ c.name }} ({{ c.count }})</label>
                                 </div>
                                 {% endfor %}
-                                <div class="pt-2 border-top mt-1">
+                                <div class="pt-2 pb-1 border-top mt-1 bg-white" style="position: sticky; bottom: -8px;">
                                     <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
                                 </div>
                             </div>
@@ -801,7 +801,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: 280px; overflow-y: auto; z-index: 1055;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 220px; max-height: calc(100vh - 180px); overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر المناطق</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('region')">مسح</a>
@@ -816,7 +816,7 @@
                                     <label class="form-check-label small user-select-none" for="reg_{{ loop.index }}">{{ r.name }} ({{ r.count }})</label>
                                 </div>
                                 {% endfor %}
-                                <div class="pt-2 border-top mt-1">
+                                <div class="pt-2 pb-1 border-top mt-1 bg-white" style="position: sticky; bottom: -8px;">
                                     <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
                                 </div>
                             </div>
@@ -835,7 +835,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 230px; max-height: 280px; overflow-y: auto; z-index: 1055;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 230px; max-height: calc(100vh - 180px); overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر الحالات (مخزن، مرتجع...)</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('status')">مسح</a>
@@ -867,7 +867,7 @@
                                     <label class="form-check-label small user-select-none" for="st_{{ loop.index }}">{{ s.name }} ({{ s.count }})</label>
                                 </div>
                                 {% endfor %}
-                                <div class="pt-2 border-top mt-1">
+                                <div class="pt-2 pb-1 border-top mt-1 bg-white" style="position: sticky; bottom: -8px;">
                                     <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
                                 </div>
                             </div>
@@ -886,7 +886,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 210px; max-height: 280px; overflow-y: auto; z-index: 1055;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 210px; max-height: calc(100vh - 180px); overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر التواريخ</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('order_date')">مسح</a>
@@ -899,7 +899,7 @@
                                 {% else %}
                                 <div class="text-muted small text-center py-2">لا توجد تواريخ</div>
                                 {% endfor %}
-                                <div class="pt-2 border-top mt-1">
+                                <div class="pt-2 pb-1 border-top mt-1 bg-white" style="position: sticky; bottom: -8px;">
                                     <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
                                 </div>
                             </div>
@@ -918,7 +918,7 @@
                                     {% endif %}
                                 </span>
                             </button>
-                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 210px; max-height: 300px; overflow-y: auto; z-index: 1055;">
+                            <div class="dropdown-menu p-2 shadow w-100" style="min-width: 210px; max-height: calc(100vh - 180px); overflow-y: auto; z-index: 1055;">
                                 <div class="d-flex justify-content-between pb-1 mb-1 border-bottom">
                                     <span class="small fw-bold text-muted">اختر السعر (COD)</span>
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('cod_price')">مسح</a>
@@ -934,7 +934,7 @@
                                     <div class="text-muted small text-center py-2">لا توجد أسعار</div>
                                     {% endfor %}
                                 </div>
-                                <div class="pt-2 border-top mt-1">
+                                <div class="pt-2 pb-1 border-top mt-1 bg-white" style="position: sticky; bottom: -8px;">
                                     <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">تطبيق</button>
                                 </div>
                             </div>
@@ -2211,6 +2211,9 @@
         } else {
             menu.classList.add('show');
             btn.setAttribute('aria-expanded', 'true');
+            const rect = menu.getBoundingClientRect();
+            const avail = Math.floor(window.innerHeight - rect.top - 16);
+            menu.style.maxHeight = Math.max(220, avail) + 'px';
         }
     }
     window.toggleFilterDropdown = toggleFilterDropdown;

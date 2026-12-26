@@ -2549,7 +2549,7 @@ def test_cross_filtered_dropdown_counts_exact_on_every_combination(client):
         c1_id, c2_id = c1.id, c2.id
 
     def extract_dropdown(html, btn_id):
-        chunk = html.split(f'id="{btn_id}"')[1].split('<div class="pt-2 border-top mt-1">')[0]
+        chunk = html.split(f'id="{btn_id}"')[1].split('btn btn-sm btn-primary w-100 fw-bold">تطبيق')[0]
         return chunk
 
     # 1. Filter by Date = 2026-12-20 (3 active orders: XF-1, XF-2, XF-3)
