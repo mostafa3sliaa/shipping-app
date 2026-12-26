@@ -1555,28 +1555,31 @@ def upload_file():
                     if not norm_val or norm_val == 'nan': continue
                     
                     # Split into words to avoid substring matches in data (like 'قاسم' matching 'اسم')
-                    words = norm_val.split()
+                    words = re.findall(r'[\w\u0600-\u06FF]+', norm_val)
                     
-                    if temp_map['name'] == -1 and any(k in words for k in ['عميل', 'العميل', 'مستلم', 'المستلم', 'اسم', 'الاسم']) and 'صفح' not in norm_val and 'شرك' not in norm_val:
+                    if temp_map['name'] == -1 and (
+                        any(k in norm_val for k in ['fullname', 'full name', 'client name', 'customer name', 'receiver name'])
+                        or any(k in words for k in ['عميل', 'العميل', 'مستلم', 'المستلم', 'اسم', 'الاسم', 'name', 'customer', 'client', 'receiver'])
+                    ) and not any(bad in norm_val for bad in ['صفح', 'شرك', 'company', 'page', 'product', 'item', 'store']):
                         temp_map['name'] = c_idx; found_keys += 1
-                    elif temp_map['phone'] == -1 and any(k in norm_val for k in ['تليفون', 'موبايل', 'هاتف', 'phone', 'رقم']):
-                        if 'فاتور' not in norm_val and 'بوليص' not in norm_val and 'سيريال' not in norm_val and 'حساب' not in norm_val and 'قوم' not in norm_val:
+                    elif temp_map['phone'] == -1 and any(k in norm_val for k in ['تليفون', 'موبايل', 'هاتف', 'phone', 'mobile', 'tel', 'رقم']):
+                        if 'فاتور' not in norm_val and 'بوليص' not in norm_val and 'سيريال' not in norm_val and 'حساب' not in norm_val and 'قوم' not in norm_val and 'order' not in norm_val:
                             temp_map['phone'] = c_idx; found_keys += 1
-                    elif temp_map['address'] == -1 and 'عنوان' in norm_val:
+                    elif temp_map['address'] == -1 and any(k in norm_val for k in ['عنوان', 'address', 'street']):
                         temp_map['address'] = c_idx; found_keys += 1
-                    elif temp_map['region'] == -1 and ('محافظ' in norm_val or 'منطق' in norm_val):
+                    elif temp_map['region'] == -1 and any(k in norm_val for k in ['محافظ', 'منطق', 'governorate', 'region', 'area', 'zone']):
                         temp_map['region'] = c_idx; found_keys += 1
-                    elif temp_map['city'] == -1 and ('مدين' in norm_val or 'مركز' in norm_val):
+                    elif temp_map['city'] == -1 and any(k in norm_val for k in ['مدين', 'مركز', 'city', 'town']):
                         temp_map['city'] = c_idx; found_keys += 1
-                    elif temp_map['shipping'] == -1 and any(k in norm_val for k in ['شحن', 'توصيل', 'shipping']):
+                    elif temp_map['shipping'] == -1 and any(k in norm_val for k in ['شحن', 'توصيل', 'shipping', 'delivery fee', 'delivery cost']):
                         temp_map['shipping'] = c_idx; found_keys += 1
-                    elif temp_map['company'] == -1 and any(k in norm_val for k in ['شرك', 'صفح', 'بيدج', 'page', 'company']):
+                    elif temp_map['company'] == -1 and any(k in norm_val for k in ['شرك', 'صفح', 'بيدج', 'page', 'company', 'merchant', 'vendor', 'brand']):
                         temp_map['company'] = c_idx; found_keys += 1
-                    elif temp_map['content'] == -1 and any(k in norm_val for k in ['محتوى', 'منتج', 'الاوردر', 'تفاصيل', 'بيان', 'مطلوب']):
+                    elif temp_map['content'] == -1 and any(k in norm_val for k in ['محتوى', 'منتج', 'الاوردر', 'تفاصيل', 'بيان', 'variant', 'product', 'item', 'content', 'description', 'sku']):
                         temp_map['content'] = c_idx; found_keys += 1
                     else:
                         # COD priority: 0 is highest
-                        cod_keywords = ['متبقى', 'المتبقى', 'متبقي', 'المتبقي', 'صافى', 'الصافى', 'صافي', 'الصافي', 'تحصيل', 'اجمالى', 'الاجمالى', 'اجمالي', 'الاجمالي', 'مطلوب', 'المطلوب']
+                        cod_keywords = ['متبقى', 'المتبقى', 'متبقي', 'المتبقي', 'صافى', 'الصافى', 'صافي', 'الصافي', 'تحصيل', 'اجمالى', 'الاجمالى', 'اجمالي', 'الاجمالي', 'مطلوب', 'المطلوب', 'total cost', 'grand total', 'cod', 'total', 'amount', 'price', 'cost']
                         for p, k in enumerate(cod_keywords):
                             if k in norm_val:
                                 if p < cod_priority:
@@ -1622,6 +1625,8 @@ def upload_file():
                     if client_name.lower() == 'nan': client_name = ''
                     if not client_name and not phone:
                         continue
+                    if not phone and normalize_arabic(client_name) in ('الاجمالي', 'اجمالي', 'المجموع', 'total', 'grand total'):
+                        continue
                     
                     tracking_number = f"SHP-{uuid.uuid4().hex[:6].upper()}"
                         
@@ -1635,7 +1640,10 @@ def upload_file():
                     cod_val = get_cell(row, col_map['cod'], 0.0)
                     shipping_val = get_cell(row, col_map['shipping'], 70.0)
                     content_val = str(get_cell(row, col_map['content'])).strip()
-                    if content_val.lower() == 'nan': content_val = ''
+                    if content_val.lower() == 'nan':
+                        content_val = ''
+                    else:
+                        content_val = re.sub(r'\s*[\r\n]+\s*', ' | ', content_val)
                     def parse_float(val, default_val=0.0):
                         if pd.isna(val) or str(val).strip() == '': return default_val
                         if isinstance(val, (int, float)): return float(val)

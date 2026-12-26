@@ -2736,5 +2736,63 @@ def test_company_collection_close_single_sheet_excel_and_zero_capital_impact(cli
     assert prev3['partial_count'] == 1
 
 
+def test_upload_english_headers_excel_sheet_exact_format(client):
+    """Upload handles English column headers (FullName, Phone, Address, Variant, Total Cost, Shipping Cost, City) and skips bottom totals rows."""
+    import io
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Sheet1'
+    # Exact layout from user's sheet (empty col B, company in A, order id in C, English headers D..J)
+    ws.append(['lady fashion', None, 81396, 'FullName', 'Phone', 'Address', 'Variant', 'Total Cost', 'Shipping Cost', 'City'])
+    ws.append(['lady fashion', None, 81397, 'Marwa Ali', 1061857320, 'الغردقه', 'المقاس : تلبيس من 60 الي 90 اللون: Black \nالمقاس : تلبيس من 60 الي 90 اللون: Red', 850, 80, 'البحر الاحمر'])
+    ws.append(['lady fashion', None, 81400, 'ندى محمد الجزار', 1002167739, '٤ ش السكى قايتباى', 'اللون: Burgandy', 455, 70, 'القاهرة'])
+    ws.append(['lady fashion', None, 81481, 'حسن احمد حسن سيد', None, 'اسيوط قريه موشا', 'اللون - برجندى', 465, 80, 'اسيوط'])
+    # Bottom summary/totals row with no client name or phone
+    ws.append([None, None, None, None, None, None, None, 51665, 5300, 46365])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    resp = client.post(
+        '/upload',
+        data={
+            'company_name': 'lady fashion',
+            'file': (buf, 'lady_fashion.xlsx')
+        },
+        content_type='multipart/form-data',
+        follow_redirects=True
+    )
+    assert resp.status_code == 200
+
+    with app.app_context():
+        comp = Company.query.filter_by(name='lady fashion').first()
+        assert comp is not None
+        orders = Order.query.filter_by(company_id=comp.id).order_by(Order.id.asc()).all()
+        assert len(orders) == 3  # Totals row skipped!
+
+        o1, o2, o3 = orders
+        assert o1.client_name == 'Marwa Ali'
+        assert o1.phone == '01061857320'
+        assert o1.address == 'البحر الاحمر - الغردقه'
+        assert 'Black | المقاس' in o1.content
+        assert o1.cod == 850.0
+        assert o1.shipping_fee == 80.0
+
+        assert o2.client_name == 'ندى محمد الجزار'
+        assert o2.phone == '01002167739'
+        assert o2.address == 'القاهرة - ٤ ش السكى قايتباى'
+        assert o2.cod == 455.0
+        assert o2.shipping_fee == 70.0
+
+        assert o3.client_name == 'حسن احمد حسن سيد'
+        assert o3.phone == ''
+        assert o3.cod == 465.0
+        assert o3.shipping_fee == 80.0
+
+
+
 
 
