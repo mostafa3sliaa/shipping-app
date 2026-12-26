@@ -112,6 +112,7 @@ class Order(db.Model):
     courier_fee = db.Column(db.Float, nullable=True) # Agreed courier fee
     courier_settled = db.Column(db.Boolean, default=False)
     company_settled = db.Column(db.Boolean, default=False)
+    company_collected = db.Column(db.Boolean, default=False)
     profit_archived = db.Column(db.Boolean, default=False)
     is_copied = db.Column(db.Boolean, default=False)
     
@@ -123,6 +124,8 @@ class Order(db.Model):
     
     courier_settlement_id = db.Column(db.Integer, db.ForeignKey('courier_settlement.id'), nullable=True)
     courier_settlement = db.relationship('CourierSettlement', backref=db.backref('orders', lazy=True))
+
+    company_settlement_id = db.Column(db.Integer, db.ForeignKey('company_settlement.id', ondelete='SET NULL'), nullable=True)
 
 
 class CourierSettlementOrder(db.Model):
@@ -179,6 +182,45 @@ class ProfitArchive(db.Model):
     profit_amount = db.Column(db.Float, default=0.0)
     reset_at = db.Column(db.DateTime, default=datetime.now)
     notes = db.Column(db.String(255), nullable=True)
+
+
+class CompanySettlement(db.Model):
+    """Tracks closed merchant collection batches (delivered + partial) without touching treasury or company debt."""
+    __tablename__ = 'company_settlement'
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey('company.id', ondelete='CASCADE'), nullable=False)
+    settled_at = db.Column(db.DateTime, default=datetime.now)
+    delivered_count = db.Column(db.Integer, default=0)
+    partial_count = db.Column(db.Integer, default=0)
+    pending_count = db.Column(db.Integer, default=0)
+    total_cod = db.Column(db.Float, default=0.0)
+    total_shipping = db.Column(db.Float, default=0.0)
+    total_net = db.Column(db.Float, default=0.0)
+    notes = db.Column(db.String(255), nullable=True)
+
+    company = db.relationship('Company', backref=db.backref('collection_settlements', lazy=True, order_by='CompanySettlement.settled_at.desc()'))
+
+
+class CompanySettlementOrder(db.Model):
+    """Snapshot of delivered, partial, and pending orders included in a closed merchant collection sheet."""
+    __tablename__ = 'company_settlement_order'
+    id = db.Column(db.Integer, primary_key=True)
+    settlement_id = db.Column(db.Integer, db.ForeignKey('company_settlement.id', ondelete='CASCADE'), nullable=False)
+    order_id = db.Column(db.Integer, db.ForeignKey('order.id', ondelete='SET NULL'), nullable=True)
+    section = db.Column(db.String(30), default='delivered')  # 'delivered', 'partial', 'pending'
+    tracking_number = db.Column(db.String(50))
+    client_name = db.Column(db.Text)
+    phone = db.Column(db.Text)
+    address = db.Column(db.Text)
+    content = db.Column(db.Text)
+    status = db.Column(db.String(120))
+    cod = db.Column(db.Float, default=0.0)
+    shipping_fee = db.Column(db.Float, default=0.0)
+    collected_amount = db.Column(db.Float, nullable=True)
+    net_amount = db.Column(db.Float, default=0.0)
+    order_date = db.Column(db.String(30), nullable=True)
+
+    settlement = db.relationship('CompanySettlement', backref=db.backref('items', lazy=True, cascade='all, delete-orphan'))
 
 _ARABIC_TO_ENGLISH_DIGITS = str.maketrans(
     '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹',
@@ -333,23 +375,59 @@ with app.app_context():
 
         if db_url:
             try:
+                db.session.execute(text('''
+                    CREATE TABLE IF NOT EXISTS company_settlement (
+                        id SERIAL PRIMARY KEY,
+                        company_id INTEGER NOT NULL REFERENCES company(id) ON DELETE CASCADE,
+                        settled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        delivered_count INTEGER DEFAULT 0,
+                        partial_count INTEGER DEFAULT 0,
+                        pending_count INTEGER DEFAULT 0,
+                        total_cod DOUBLE PRECISION DEFAULT 0.0,
+                        total_shipping DOUBLE PRECISION DEFAULT 0.0,
+                        total_net DOUBLE PRECISION DEFAULT 0.0,
+                        notes VARCHAR(255)
+                    );
+                '''))
+                db.session.execute(text('''
+                    CREATE TABLE IF NOT EXISTS company_settlement_order (
+                        id SERIAL PRIMARY KEY,
+                        settlement_id INTEGER NOT NULL REFERENCES company_settlement(id) ON DELETE CASCADE,
+                        order_id INTEGER REFERENCES "order"(id) ON DELETE SET NULL,
+                        section VARCHAR(30) DEFAULT 'delivered',
+                        tracking_number VARCHAR(50),
+                        client_name TEXT,
+                        phone TEXT,
+                        address TEXT,
+                        content TEXT,
+                        status VARCHAR(120),
+                        cod DOUBLE PRECISION DEFAULT 0.0,
+                        shipping_fee DOUBLE PRECISION DEFAULT 0.0,
+                        collected_amount DOUBLE PRECISION,
+                        net_amount DOUBLE PRECISION DEFAULT 0.0,
+                        order_date VARCHAR(30)
+                    );
+                '''))
                 db.session.execute(text('ALTER TABLE "order" ADD COLUMN IF NOT EXISTS profit_archived BOOLEAN DEFAULT FALSE;'))
+                db.session.execute(text('ALTER TABLE "order" ADD COLUMN IF NOT EXISTS company_collected BOOLEAN DEFAULT FALSE;'))
+                db.session.execute(text('ALTER TABLE "order" ADD COLUMN IF NOT EXISTS company_settlement_id INTEGER REFERENCES company_settlement(id) ON DELETE SET NULL;'))
                 db.session.execute(text('ALTER TABLE courier ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;'))
                 db.session.execute(text('ALTER TABLE company ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;'))
                 db.session.commit()
             except Exception:
                 db.session.rollback()
         else:
-            try:
-                db.session.execute(text('ALTER TABLE courier ADD COLUMN is_active BOOLEAN DEFAULT 1;'))
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
-            try:
-                db.session.execute(text('ALTER TABLE company ADD COLUMN is_active BOOLEAN DEFAULT 1;'))
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            for ddl in [
+                'ALTER TABLE courier ADD COLUMN is_active BOOLEAN DEFAULT 1;',
+                'ALTER TABLE company ADD COLUMN is_active BOOLEAN DEFAULT 1;',
+                'ALTER TABLE "order" ADD COLUMN company_collected BOOLEAN DEFAULT 0;',
+                'ALTER TABLE "order" ADD COLUMN company_settlement_id INTEGER;'
+            ]:
+                try:
+                    db.session.execute(text(ddl))
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
 
         if not User.query.filter_by(username='admin').first():
             hashed = generate_password_hash('admin123')
@@ -682,6 +760,13 @@ def _apply_order_filters(query, args_source, exclude=None, precomputed_duplicate
                         st_conds.append(Order.status.in_(['مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن']))
                     elif s == 'refused_shipping':
                         st_conds.append(_refused_shipping_condition())
+                    elif s == 'delivered_uncollected':
+                        st_conds.append(and_(
+                            Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']),
+                            or_(Order.company_collected == False, Order.company_collected.is_(None))
+                        ))
+                    elif s == 'company_collected':
+                        st_conds.append(Order.company_collected == True)
                     else:
                         st_names.append(s)
                 if st_names:
@@ -988,34 +1073,40 @@ def index():
 
     # 4. Cross-filtered Statuses (all filters EXCEPT status)
     active_statuses_q, _ = _apply_order_filters(
-        db.session.query(Order.status, db.func.count(Order.id)),
+        db.session.query(Order.status, Order.company_collected, db.func.count(Order.id)),
         request.args,
         exclude={'status'},
         precomputed_duplicate_phones=dup_phones_cache
     )
-    st_rows = active_statuses_q.group_by(Order.status).all()
+    st_rows = active_statuses_q.group_by(Order.status, Order.company_collected).all()
     status_none_count = 0
     status_all_returns_count = 0
     status_all_inclusive_count = 0
-    named_status_rows = []
-    for st_val, st_cnt in st_rows:
+    status_delivered_uncollected_count = 0
+    status_company_collected_count = 0
+    named_status_map = {}
+    for st_val, st_coll, st_cnt in st_rows:
         cnt = int(st_cnt or 0)
         if cnt <= 0:
             continue
         status_all_inclusive_count += cnt
+        if st_coll:
+            status_company_collected_count += cnt
+        if st_val in ('تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي') and not st_coll:
+            status_delivered_uncollected_count += cnt
         if st_val in ('مرتجع', 'تسليم جزئي / مرتجع', 'مرتجع بشحن'):
             status_all_returns_count += cnt
         if st_val is None or st_val == '':
             status_none_count += cnt
         else:
-            named_status_rows.append((st_val, cnt))
+            named_status_map[st_val] = named_status_map.get(st_val, 0) + cnt
     status_order_map = {'مخزن': 1, 'مع المندوب': 2, 'تم التوصيل': 3, 'تسليم جزئي / مرتجع': 4, 'مرتجع': 5, 'مرتجع شركة': 6, 'مرتجع شركة جزئي': 7, 'مؤجل': 8}
     filter_statuses = [
-        {'name': s[0], 'count': s[1]}
-        for s in sorted(named_status_rows, key=lambda x: status_order_map.get(x[0], 99))
+        {'name': st_k, 'count': st_v}
+        for st_k, st_v in sorted(named_status_map.items(), key=lambda x: status_order_map.get(x[0], 99))
     ]
     for sel_s in selected_statuses:
-        if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping'] and not any(s['name'] == sel_s for s in filter_statuses):
+        if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping', 'delivered_uncollected', 'company_collected'] and not any(s['name'] == sel_s for s in filter_statuses):
             filter_statuses.append({'name': sel_s, 'count': 0})
 
     # 5. Cross-filtered Dates (all filters EXCEPT date)
@@ -1138,6 +1229,8 @@ def index():
                            status_none_count=status_none_count,
                            status_all_returns_count=status_all_returns_count,
                            status_all_inclusive_count=status_all_inclusive_count,
+                           status_delivered_uncollected_count=status_delivered_uncollected_count,
+                           status_company_collected_count=status_company_collected_count,
                            partial_goods=partial_goods,
                            active_tab=active_tab,
                            scanned_orders=scanned_orders,
@@ -1276,7 +1369,9 @@ def export_excel():
             'all_returns': 'كل المرتجعات',
             'all_inclusive': 'كل الحالات',
             'none': 'بدون حالة',
-            'refused_shipping': 'رفض الشحن'
+            'refused_shipping': 'رفض الشحن',
+            'delivered_uncollected': 'تحصيل غير مقفول',
+            'company_collected': 'تم التحصيل للشركة'
         }
         if sel_statuses:
             st_labels = [status_label_map.get(s, s).replace('/', '-') for s in sel_statuses]
@@ -1790,6 +1885,9 @@ def _bulk_delete_orders_fast(target_order_ids, orders_meta=None):
         CourierSettlementOrder.query.filter(
             CourierSettlementOrder.order_id.in_(chunk)
         ).delete(synchronize_session=False)
+        CompanySettlementOrder.query.filter(
+            CompanySettlementOrder.order_id.in_(chunk)
+        ).update({CompanySettlementOrder.order_id: None}, synchronize_session=False)
         deleted_total += Order.query.filter(
             Order.id.in_(chunk)
         ).delete(synchronize_session=False)
@@ -1862,6 +1960,17 @@ def bulk_action():
 
     if action == 'export_excel':
         return export_excel()
+
+    if action == 'unmark_company_collected':
+        cnt = 0
+        for order in orders_to_update:
+            if order.company_collected:
+                order.company_collected = False
+                order.company_settlement_id = None
+                cnt += 1
+        db.session.commit()
+        flash(f'تم إلغاء علامة "تم التحصيل للشركة" من {cnt} أوردر بنجاح.', 'info')
+        return redirect(url_for('index', tab='orders'))
 
     updated_details = []
 
@@ -2256,6 +2365,7 @@ def company_accounting():
     paid_sum_val = 0.0
     received_sum_val = 0.0
     transactions = []
+    company_settlements = []
     
     if selected_company_id:
         selected_company = db.session.get(Company, int(selected_company_id)) if str(selected_company_id).isdigit() else None
@@ -2299,6 +2409,10 @@ def company_accounting():
                 TreasuryTransaction.entity_id == selected_company.id,
                 TreasuryTransaction.tx_type.in_(['صرف_لشركة', 'تحصيل_من_شركة', 'إضافة_رصيد_لشركة', 'خصم_رصيد_من_شركة'])
             ).order_by(TreasuryTransaction.created_at.desc()).all()
+
+            company_settlements = CompanySettlement.query.filter_by(
+                company_id=selected_company.id
+            ).order_by(CompanySettlement.settled_at.desc()).all()
             
             # 4. Fetch orders ready to be settled (Delivered, Partial, Returned with shipping)
             orders = Order.query.options(joinedload(Order.courier)).filter(
@@ -2336,7 +2450,8 @@ def company_accounting():
         received_sum_val=received_sum_val,
         company_paid=company_paid,
         company_balance=company_balance,
-        transactions=transactions
+        transactions=transactions,
+        company_settlements=company_settlements
     )
 
 
@@ -2376,6 +2491,514 @@ def restore_company(company_id):
         return jsonify({'ok': True, 'id': company.id, 'name': company.name})
     flash(f'تم استرجاع الشركة ({company.name}) إلى القائمة بنجاح.', 'success')
     return redirect(url_for('company_accounting', company_id=company.id))
+
+
+def _format_collection_order_row(o, section):
+    """Build standardized dict for a company collection sheet row (delivered, partial, or pending)."""
+    cod_val = float(o.cod or 0.0)
+    ship_val = float(o.shipping_fee or 0.0)
+    coll_val = float(o.collected_amount) if o.collected_amount is not None else None
+    status_val = o.status or ''
+
+    if section == 'delivered':
+        gross = coll_val if (coll_val is not None and coll_val > 0) else cod_val
+        net = round(gross - ship_val, 2)
+        status_disp = 'تم التوصيل'
+    elif section == 'partial':
+        actual_coll = coll_val if coll_val is not None else 0.0
+        delivered_net = round(max(0.0, actual_coll - ship_val), 2)
+        returned_goods = round(max(0.0, cod_val - actual_coll), 2)
+        gross = actual_coll
+        net = delivered_net
+        status_disp = f"مرتجع / تسليم جزئي (الأصلي: {cod_val:g} | المُسلّم: {delivered_net:g} | المرتجع: {returned_goods:g})"
+    else:
+        # Pending order (مخزن / مع المندوب / مرتجع / مؤجل)
+        gross = cod_val
+        net = round(cod_val - ship_val, 2)
+        if status_val == 'مع المندوب' and o.courier:
+            status_disp = f"مع المندوب ({o.courier.name})"
+        else:
+            status_disp = status_val or 'مخزن'
+        if status_val in ['مرتجع', 'مرتجع شركة']:
+            if coll_val is not None and coll_val > 0 and (cod_val == 0 or coll_val < cod_val):
+                status_disp = f"{status_val} (بتحصيل شحن: {coll_val:g})"
+            elif coll_val is not None and coll_val == 0 and cod_val > 0 and ship_val > 0:
+                status_disp = f"{status_val} (بتحصيل شحن: 0)"
+
+    return {
+        'order_id': o.id,
+        'section': section,
+        'tracking_number': o.tracking_number or '',
+        'client_name': o.client_name or '',
+        'phone': o.phone or '',
+        'address': o.address or '',
+        'content': o.content or '',
+        'cod': round(gross, 2),
+        'shipping_fee': round(ship_val, 2),
+        'collected_amount': coll_val,
+        'net_amount': net,
+        'status': status_disp,
+        'order_date': o.created_at.strftime('%Y-%m-%d') if o.created_at else ''
+    }
+
+
+def _get_company_collection_buckets(company_id, order_ids=None, order_dates=None):
+    """Fetch uncollected delivered, uncollected partial, and active pending orders for a company."""
+    base_uncollected = Order.query.options(joinedload(Order.courier)).filter(
+        Order.company_id == company_id,
+        Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']),
+        or_(Order.company_collected == False, Order.company_collected.is_(None))
+    )
+    if order_ids:
+        base_uncollected = base_uncollected.filter(Order.id.in_(order_ids))
+    elif order_dates:
+        date_conds = []
+        for d_str in order_dates:
+            try:
+                d_start = datetime.strptime(d_str, '%Y-%m-%d')
+                d_end = d_start.replace(hour=23, minute=59, second=59, microsecond=999999)
+                date_conds.append(and_(Order.created_at >= d_start, Order.created_at <= d_end))
+            except ValueError:
+                pass
+        if date_conds:
+            base_uncollected = base_uncollected.filter(or_(*date_conds))
+
+    uncollected = base_uncollected.order_by(Order.created_at.asc(), Order.id.asc()).all()
+    delivered_orders = [o for o in uncollected if o.status == 'تم التوصيل']
+    partial_orders = [o for o in uncollected if o.status in ('تسليم جزئي / مرتجع', 'مرتجع شركة جزئي')]
+
+    # Active pending orders (القيد): مخزن، مع المندوب، مرتجع، مؤجل (excluding partial already listed above)
+    pending_orders = Order.query.options(joinedload(Order.courier)).filter(
+        Order.company_id == company_id,
+        or_(Order.status.in_(['مخزن', 'مع المندوب', 'مرتجع', 'مرتجع بشحن', 'مؤجل']), Order.status.is_(None))
+    ).order_by(Order.created_at.desc(), Order.id.desc()).all()
+
+    return delivered_orders, partial_orders, pending_orders
+
+
+def _build_company_collection_excel(company_name, delivered_rows, partial_rows, pending_rows, include_pending=True, settlement_id=None, settled_at=None):
+    """Build a single-sheet RTL Excel file: Delivered -> Partial Delivery -> Collection Total -> Pending Orders."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'تحصيل وقيد'
+    ws.views.sheetView[0].rightToLeft = True
+
+    thin = Side(style='thin', color='CBD5E1')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    right = Alignment(horizontal='right', vertical='center', wrap_text=True)
+
+    title_fill = PatternFill(start_color='1E3A8A', end_color='1E3A8A', fill_type='solid')
+    deliv_fill = PatternFill(start_color='15803D', end_color='15803D', fill_type='solid')
+    partial_fill = PatternFill(start_color='B45309', end_color='B45309', fill_type='solid')
+    total_fill = PatternFill(start_color='0F172A', end_color='0F172A', fill_type='solid')
+    pending_fill = PatternFill(start_color='475569', end_color='475569', fill_type='solid')
+    sub_fill = PatternFill(start_color='E2E8F0', end_color='E2E8F0', fill_type='solid')
+    hdr_fill = PatternFill(start_color='F1F5F9', end_color='F1F5F9', fill_type='solid')
+
+    white_bold = Font(name='Arial', size=11, bold=True, color='FFFFFF')
+    title_font = Font(name='Arial', size=13, bold=True, color='FFFFFF')
+    hdr_font = Font(name='Arial', size=10, bold=True, color='0F172A')
+    body_font = Font(name='Arial', size=10, bold=False, color='1E293B')
+    bold_font = Font(name='Arial', size=10, bold=True, color='0F172A')
+    yellow_bold = Font(name='Arial', size=11, bold=True, color='FDE047')
+
+    headers = [
+        'م', 'رقم البوليصة', 'العميل', 'رقم التليفون', 'العنوان',
+        'المنتج', 'الإجمالي بالشحن', 'الشحن', 'الصافي للشركة', 'الحالة', 'التاريخ'
+    ]
+    num_cols = len(headers)
+
+    dt_str = (settled_at or datetime.now()).strftime('%Y-%m-%d %I:%M %p')
+    title_txt = f"كشف تحصيل وقيد شركة: {company_name} — التاريخ: {dt_str}"
+    if settlement_id:
+        title_txt += f" (تقفيلة #{settlement_id})"
+
+    row_idx = 1
+    ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=num_cols)
+    c_title = ws.cell(row=row_idx, column=1, value=title_txt)
+    c_title.font = title_font
+    c_title.fill = title_fill
+    c_title.alignment = center
+    ws.row_dimensions[row_idx].height = 28
+    row_idx += 2
+
+    def write_section(section_title, fill_obj, rows_list, subtotal_label):
+        nonlocal row_idx
+        ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=num_cols)
+        sc = ws.cell(row=row_idx, column=1, value=f"{section_title} (العدد: {len(rows_list)})")
+        sc.font = white_bold
+        sc.fill = fill_obj
+        sc.alignment = right
+        ws.row_dimensions[row_idx].height = 24
+        row_idx += 1
+
+        for col_i, h in enumerate(headers, start=1):
+            hc = ws.cell(row=row_idx, column=col_i, value=h)
+            hc.font = hdr_font
+            hc.fill = hdr_fill
+            hc.alignment = center
+            hc.border = border
+        ws.row_dimensions[row_idx].height = 22
+        row_idx += 1
+
+        sum_cod = 0.0
+        sum_ship = 0.0
+        sum_net = 0.0
+        for idx_r, r in enumerate(rows_list, start=1):
+            cod_v = float(r.get('cod') or 0.0)
+            ship_v = float(r.get('shipping_fee') or 0.0)
+            net_v = float(r.get('net_amount') or 0.0)
+            sum_cod += cod_v
+            sum_ship += ship_v
+            sum_net += net_v
+
+            vals = [
+                idx_r,
+                r.get('tracking_number', ''),
+                r.get('client_name', ''),
+                r.get('phone', ''),
+                r.get('address', ''),
+                r.get('content', ''),
+                round(cod_v, 2),
+                round(ship_v, 2),
+                round(net_v, 2),
+                r.get('status', ''),
+                r.get('order_date', '')
+            ]
+            for col_i, v in enumerate(vals, start=1):
+                cell = ws.cell(row=row_idx, column=col_i, value=v)
+                cell.font = bold_font if col_i == 9 else body_font
+                cell.alignment = right if col_i in (3, 5, 6, 10) else center
+                cell.border = border
+            row_idx += 1
+
+        sub_vals = [
+            '', subtotal_label, '', '', '', f'العدد: {len(rows_list)}',
+            round(sum_cod, 2), round(sum_ship, 2), round(sum_net, 2), '', ''
+        ]
+        for col_i, v in enumerate(sub_vals, start=1):
+            cell = ws.cell(row=row_idx, column=col_i, value=v)
+            cell.font = bold_font
+            cell.fill = sub_fill
+            cell.alignment = center
+            cell.border = border
+        ws.row_dimensions[row_idx].height = 22
+        row_idx += 2
+        return round(sum_cod, 2), round(sum_ship, 2), round(sum_net, 2)
+
+    del_cod, del_ship, del_net = write_section('أولاً: تم التوصيل', deliv_fill, delivered_rows, 'إجمالي تم التوصيل')
+
+    par_cod, par_ship, par_net = (0.0, 0.0, 0.0)
+    if partial_rows:
+        par_cod, par_ship, par_net = write_section('ثانياً: تسليم جزئي (مرتجع)', partial_fill, partial_rows, 'إجمالي التسليم الجزئي')
+
+    # Grand Collection Total Row (Delivered + Partial)
+    tot_count = len(delivered_rows) + len(partial_rows)
+    tot_cod = round(del_cod + par_cod, 2)
+    tot_ship = round(del_ship + par_ship, 2)
+    tot_net = round(del_net + par_net, 2)
+
+    grand_vals = [
+        '', 'الإجمالي الكلي للتحصيل المطلوب للشركة', '', '', '', f'إجمالي الأوردرات: {tot_count}',
+        tot_cod, tot_ship, tot_net, 'صافي مستحق للشركة', ''
+    ]
+    for col_i, v in enumerate(grand_vals, start=1):
+        cell = ws.cell(row=row_idx, column=col_i, value=v)
+        cell.font = yellow_bold if col_i == 9 else white_bold
+        cell.fill = total_fill
+        cell.alignment = center
+        cell.border = border
+    ws.row_dimensions[row_idx].height = 26
+    row_idx += 2
+
+    # Section 3: Pending Orders (القيد) in the SAME worksheet right below!
+    if include_pending and pending_rows:
+        write_section('ثالثاً: القيد الجاري (مخزن / مع المندوب / مرتجع / مؤجل)', pending_fill, pending_rows, 'إجمالي القيد الجاري')
+
+    col_widths = [6, 15, 20, 16, 28, 22, 16, 11, 16, 34, 13]
+    for col_i, w in enumerate(col_widths, start=1):
+        ws.column_dimensions[get_column_letter(col_i)].width = w
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    safe_comp = re.sub(r'[\\/:*?"<>|]+', '_', company_name or 'شركة').strip()
+    date_tag = (settled_at or datetime.now()).strftime('%Y%m%d')
+    filename = f"تحصيل_وقيد_{safe_comp}_{date_tag}.xlsx"
+    return output, filename
+
+
+@app.route('/api/company_collection/preview', methods=['GET'])
+@login_required
+def api_company_collection_preview():
+    company_id = request.args.get('company_id', type=int)
+    if not company_id:
+        return jsonify({'ok': False, 'error': 'يرجى اختيار الشركة أولاً.'}), 400
+    company = db.session.get(Company, company_id)
+    if not company:
+        return jsonify({'ok': False, 'error': 'الشركة غير موجودة.'}), 404
+
+    order_ids = _extract_order_ids_from_request()
+    order_dates = _parse_multi_param(request.args, 'order_date')
+    delivered_orders, partial_orders, pending_orders = _get_company_collection_buckets(
+        company_id, order_ids=order_ids or None, order_dates=order_dates or None
+    )
+
+    del_rows = [_format_collection_order_row(o, 'delivered') for o in delivered_orders]
+    par_rows = [_format_collection_order_row(o, 'partial') for o in partial_orders]
+    pen_rows = [_format_collection_order_row(o, 'pending') for o in pending_orders]
+
+    del_net = round(sum(r['net_amount'] for r in del_rows), 2)
+    par_net = round(sum(r['net_amount'] for r in par_rows), 2)
+    pen_net = round(sum(r['net_amount'] for r in pen_rows), 2)
+    total_net = round(del_net + par_net, 2)
+
+    return jsonify({
+        'ok': True,
+        'company_id': company.id,
+        'company_name': company.name,
+        'delivered_count': len(del_rows),
+        'delivered_net': del_net,
+        'partial_count': len(par_rows),
+        'partial_net': par_net,
+        'total_collection_count': len(del_rows) + len(par_rows),
+        'total_net': total_net,
+        'pending_count': len(pen_rows),
+        'pending_net': pen_net,
+        'scoped_to_selected': bool(order_ids),
+        'scoped_dates': order_dates
+    })
+
+
+@app.route('/accounting/company/collection/export', methods=['GET', 'POST'])
+@login_required
+def export_company_collection_preview():
+    company_id = request.values.get('company_id', type=int)
+    if not company_id:
+        flash('يرجى اختيار الشركة أولاً.', 'warning')
+        return redirect(url_for('index', tab='orders'))
+    company = db.session.get(Company, company_id)
+    if not company:
+        flash('الشركة غير موجودة.', 'danger')
+        return redirect(url_for('index', tab='orders'))
+
+    include_pending = request.values.get('include_pending', '1') != '0'
+    order_ids = _extract_order_ids_from_request()
+    order_dates = _parse_multi_param(request.values, 'order_date')
+    delivered_orders, partial_orders, pending_orders = _get_company_collection_buckets(
+        company_id, order_ids=order_ids or None, order_dates=order_dates or None
+    )
+
+    del_rows = [_format_collection_order_row(o, 'delivered') for o in delivered_orders]
+    par_rows = [_format_collection_order_row(o, 'partial') for o in partial_orders]
+    pen_rows = [_format_collection_order_row(o, 'pending') for o in pending_orders]
+
+    output, filename = _build_company_collection_excel(
+        company.name, del_rows, par_rows, pen_rows, include_pending=include_pending
+    )
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=filename,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+
+
+@app.route('/accounting/company/collection/close', methods=['POST'])
+@login_required
+def close_company_collection():
+    company_id = request.form.get('company_id', type=int)
+    wants_json = request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', '')
+    if not company_id:
+        if wants_json:
+            return jsonify({'ok': False, 'error': 'يرجى اختيار الشركة أولاً.'}), 400
+        flash('يرجى اختيار الشركة أولاً.', 'warning')
+        return redirect(url_for('index', tab='orders'))
+
+    company = db.session.get(Company, company_id)
+    if not company:
+        if wants_json:
+            return jsonify({'ok': False, 'error': 'الشركة غير موجودة.'}), 404
+        flash('الشركة غير موجودة.', 'danger')
+        return redirect(url_for('index', tab='orders'))
+
+    include_pending = request.form.get('include_pending', '1') != '0'
+    notes = (request.form.get('notes') or '').strip()[:255] or None
+    order_ids = _extract_order_ids_from_request()
+    order_dates = _parse_multi_param(request.form, 'order_date')
+
+    delivered_orders, partial_orders, pending_orders = _get_company_collection_buckets(
+        company_id, order_ids=order_ids or None, order_dates=order_dates or None
+    )
+
+    if not delivered_orders and not partial_orders:
+        msg = 'لا توجد أوردرات (تم التوصيل أو تسليم جزئي) غير محصّلة لهذه الشركة.'
+        if wants_json:
+            return jsonify({'ok': False, 'error': msg}), 400
+        flash(msg, 'warning')
+        return redirect(url_for('index', tab='orders', company_id=company_id))
+
+    del_rows = [_format_collection_order_row(o, 'delivered') for o in delivered_orders]
+    par_rows = [_format_collection_order_row(o, 'partial') for o in partial_orders]
+    pen_rows = [_format_collection_order_row(o, 'pending') for o in pending_orders] if include_pending else []
+
+    total_cod = round(sum(r['cod'] for r in del_rows) + sum(r['cod'] for r in par_rows), 2)
+    total_ship = round(sum(r['shipping_fee'] for r in del_rows) + sum(r['shipping_fee'] for r in par_rows), 2)
+    total_net = round(sum(r['net_amount'] for r in del_rows) + sum(r['net_amount'] for r in par_rows), 2)
+
+    settlement = CompanySettlement(
+        company_id=company.id,
+        delivered_count=len(del_rows),
+        partial_count=len(par_rows),
+        pending_count=len(pen_rows),
+        total_cod=total_cod,
+        total_shipping=total_ship,
+        total_net=total_net,
+        notes=notes
+    )
+    db.session.add(settlement)
+    db.session.flush()
+
+    for r in (del_rows + par_rows + pen_rows):
+        db.session.add(CompanySettlementOrder(
+            settlement_id=settlement.id,
+            order_id=r['order_id'],
+            section=r['section'],
+            tracking_number=r['tracking_number'],
+            client_name=r['client_name'],
+            phone=r['phone'],
+            address=r['address'],
+            content=r['content'],
+            status=r['status'],
+            cod=r['cod'],
+            shipping_fee=r['shipping_fee'],
+            collected_amount=r['collected_amount'],
+            net_amount=r['net_amount'],
+            order_date=r['order_date']
+        ))
+
+    # Mark ONLY delivered + partial orders as collected for the company (ZERO effect on treasury or company_settled!)
+    for o in (delivered_orders + partial_orders):
+        o.company_collected = True
+        o.company_settlement_id = settlement.id
+
+    db.session.commit()
+
+    excel_url = url_for('export_company_settlement_excel', settlement_id=settlement.id)
+    if wants_json:
+        return jsonify({
+            'ok': True,
+            'settlement_id': settlement.id,
+            'delivered_count': settlement.delivered_count,
+            'partial_count': settlement.partial_count,
+            'pending_count': settlement.pending_count,
+            'total_net': settlement.total_net,
+            'excel_url': excel_url
+        })
+
+    flash(f'تم تقفيل تحصيل {settlement.delivered_count + settlement.partial_count} أوردر لشركة "{company.name}" بصافي {total_net:,.2f} ج.م بنجاح (تقفيلة #{settlement.id}).', 'success')
+    return redirect(url_for('company_accounting', company_id=company.id))
+
+
+@app.route('/accounting/company/settlement/<int:settlement_id>/excel', methods=['GET'])
+@login_required
+def export_company_settlement_excel(settlement_id):
+    settlement = db.session.get(CompanySettlement, settlement_id)
+    if not settlement:
+        flash('التقفيلة غير موجودة.', 'warning')
+        return redirect(url_for('company_accounting'))
+
+    items = CompanySettlementOrder.query.filter_by(settlement_id=settlement.id).order_by(CompanySettlementOrder.id.asc()).all()
+    to_row = lambda it: {
+        'tracking_number': it.tracking_number or '',
+        'client_name': it.client_name or '',
+        'phone': it.phone or '',
+        'address': it.address or '',
+        'content': it.content or '',
+        'cod': float(it.cod or 0.0),
+        'shipping_fee': float(it.shipping_fee or 0.0),
+        'collected_amount': it.collected_amount,
+        'net_amount': float(it.net_amount or 0.0),
+        'status': it.status or '',
+        'order_date': it.order_date or ''
+    }
+    del_rows = [to_row(it) for it in items if it.section == 'delivered']
+    par_rows = [to_row(it) for it in items if it.section == 'partial']
+    pen_rows = [to_row(it) for it in items if it.section == 'pending']
+
+    comp_name = settlement.company.name if settlement.company else 'شركة'
+    output, filename = _build_company_collection_excel(
+        comp_name, del_rows, par_rows, pen_rows,
+        include_pending=bool(pen_rows),
+        settlement_id=settlement.id,
+        settled_at=settlement.settled_at
+    )
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=filename,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+
+
+@app.route('/api/company_settlement/<int:settlement_id>', methods=['GET'])
+@login_required
+def api_company_settlement(settlement_id):
+    settlement = db.session.get(CompanySettlement, settlement_id)
+    if not settlement:
+        return jsonify({'error': 'التقفيلة غير موجودة'}), 404
+    items = CompanySettlementOrder.query.filter_by(settlement_id=settlement.id).order_by(CompanySettlementOrder.id.asc()).all()
+    return jsonify({
+        'id': settlement.id,
+        'company_name': settlement.company.name if settlement.company else '',
+        'settled_at': settlement.settled_at.strftime('%Y-%m-%d %I:%M %p') if settlement.settled_at else '',
+        'delivered_count': settlement.delivered_count,
+        'partial_count': settlement.partial_count,
+        'pending_count': settlement.pending_count,
+        'total_net': settlement.total_net,
+        'notes': settlement.notes or '',
+        'excel_url': url_for('export_company_settlement_excel', settlement_id=settlement.id),
+        'items': [
+            {
+                'section': it.section,
+                'tracking_number': it.tracking_number or '',
+                'client_name': it.client_name or '',
+                'phone': it.phone or '',
+                'cod': float(it.cod or 0.0),
+                'shipping_fee': float(it.shipping_fee or 0.0),
+                'net_amount': float(it.net_amount or 0.0),
+                'status': it.status or '',
+                'order_date': it.order_date or ''
+            }
+            for it in items
+        ]
+    })
+
+
+@app.route('/accounting/company/settlement/<int:settlement_id>/unclose', methods=['POST'])
+@login_required
+def unclose_company_settlement(settlement_id):
+    settlement = db.session.get(CompanySettlement, settlement_id)
+    if not settlement:
+        flash('التقفيلة غير موجودة.', 'warning')
+        return redirect(url_for('company_accounting'))
+
+    company_id = settlement.company_id
+    # Reset company_collected on linked orders (no effect on treasury or company_settled)
+    Order.query.filter(Order.company_settlement_id == settlement.id).update(
+        {Order.company_collected: False, Order.company_settlement_id: None},
+        synchronize_session=False
+    )
+    db.session.delete(settlement)
+    db.session.commit()
+    flash(f'تم فك تقفيلة التحصيل #{settlement_id} وإرجاع الأوردرات لحالة "غير محصّل للشركة" بنجاح (بدون أي أثر على الخزينة).', 'info')
+    return redirect(url_for('company_accounting', company_id=company_id))
 
 @app.route('/api/company/<int:company_id>/pay', methods=['POST'])
 def company_pay(company_id):

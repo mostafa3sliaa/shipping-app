@@ -841,6 +841,15 @@
                                     <a href="javascript:void(0)" class="small text-danger text-decoration-none" onclick="clearFilterCheckboxes('status')">مسح</a>
                                 </div>
                                 <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="delivered_uncollected" id="st_delivered_uncollected" {% if 'delivered_uncollected' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
+                                    <label class="form-check-label small user-select-none text-success fw-bold" for="st_delivered_uncollected">-- تم التوصيل (غير محصّل للشركة) -- ({{ status_delivered_uncollected_count }})</label>
+                                </div>
+                                <div class="form-check py-1">
+                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="company_collected" id="st_company_collected" {% if 'company_collected' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
+                                    <label class="form-check-label small user-select-none text-info fw-bold" for="st_company_collected">-- تم التحصيل للشركة ✓ -- ({{ status_company_collected_count }})</label>
+                                </div>
+                                <hr class="my-1">
+                                <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="all_returns" id="st_all_returns" {% if 'all_returns' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
                                     <label class="form-check-label small user-select-none text-danger fw-bold" for="st_all_returns">-- كل المرتجعات (الجزئي + المرتجع) -- ({{ status_all_returns_count }})</label>
                                 </div>
@@ -944,9 +953,12 @@
                         </div>
                     </div>
                     
-                    <!-- Actions: Apply, Export Excel, Clear -->
-                    <div class="col d-flex gap-2 justify-content-end align-items-center">
+                    <!-- Actions: Apply, Export Excel, Company Collection Close, Clear -->
+                    <div class="col d-flex gap-2 justify-content-end align-items-center flex-wrap">
                         <button type="submit" class="btn btn-primary fw-bold" style="font-size: 0.85rem;" title="تطبيق كل الفلاتر المختارة"><i class="fa-solid fa-filter me-1"></i> تطبيق</button>
+                        <button type="button" onclick="window.openCompanyCollectionModal()" class="btn btn-info text-white fw-bold text-nowrap" style="font-size: 0.85rem;" title="تقفيل تحصيل شركة + استخراج شيت (تم التوصيل + تسليم جزئي + القيد) في ورقة واحدة">
+                            <i class="fa-solid fa-file-invoice-dollar me-1"></i> تقفيل تحصيل شركة
+                        </button>
                         <button type="button" onclick="exportOrdersExcel()" class="btn btn-outline-success fw-bold text-nowrap" style="font-size: 0.85rem;" title="تحميل الإكسيل للنتائج الحالية"><i class="fa-solid fa-file-excel me-1"></i> استخراج إكسيل</button>
                         {% if search_query or selected_companies or selected_statuses or selected_couriers or selected_regions or selected_dates or selected_prices or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or filter_date_to %}
                         <a href="{{ url_for('index', tab='orders') }}" data-turbo="false" class="btn btn-outline-danger fw-bold flex-shrink-0" title="إلغاء كل الفلاتر"><i class="fa-solid fa-times"></i></a>
@@ -1027,6 +1039,10 @@
 
                     <button type="submit" class="btn btn-sm btn-outline-dark fw-bold ms-2" onclick="document.getElementById('mainBulkActionField').value='unmark_copied'">
                         <i class="fa-solid fa-eraser me-1"></i> إلغاء علامة النسخ
+                    </button>
+
+                    <button type="submit" class="btn btn-sm btn-outline-secondary fw-bold ms-1" onclick="document.getElementById('mainBulkActionField').value='unmark_company_collected'" title="إرجاع الأوردرات المحددة لحالة غير محصّل للشركة">
+                        <i class="fa-solid fa-rotate-left me-1"></i> فك تحصيل الشركة
                     </button>
 
                     <button type="submit" class="btn btn-sm btn-outline-info fw-bold ms-2" onclick="document.getElementById('mainBulkActionField').value='print_selected'" formtarget="_blank">
@@ -1167,6 +1183,9 @@
                                             {% endif %}
                                         {% else %}
                                             <span class="badge bg-dark">{{ order.status }}</span>
+                                        {% endif %}
+                                        {% if order.company_collected %}
+                                            <small class="text-info d-block fw-bold mt-1" style="font-size: 0.66rem;" title="تم تقفيل تحصيل هذا الأوردر للشركة{% if order.company_settlement_id %} (تقفيلة #{{ order.company_settlement_id }}){% endif %}"><i class="fa-solid fa-circle-check me-1"></i>محصّل للشركة ✓</small>
                                         {% endif %}
                                     </td>
                                     <td class="px-1 text-center text-nowrap" style="width: 1%; white-space: nowrap;">
@@ -2883,6 +2902,292 @@
             window.initCardBlur();
         }
     });
+})();
+</script>
+
+<!-- Company Collection Close & Combined Single-Sheet Excel Modal -->
+<div class="modal fade" id="companyCollectionModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow text-end">
+            <div class="modal-header bg-info text-white">
+                <h5 class="modal-title fw-bold">
+                    <i class="fa-solid fa-file-invoice-dollar me-2"></i> تقفيل تحصيل شركة + شيت (تم التوصيل + تسليم جزئي + القيد)
+                </h5>
+                <button type="button" class="btn-close btn-close-white ms-0 me-auto" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="alert alert-light border small text-muted mb-3 py-2">
+                    <i class="fa-solid fa-circle-info text-info me-1"></i>
+                    التقفيل يعلّم الأوردرات المُسلّمة إنها <strong>تم التحصيل للشركة ✓</strong> ويحفظ كشفها في سجل الشركة <strong>بدون أي خصم تلقائي من الخزينة أو رأس المال</strong> (تسجّل الدفع بنفسك من حسابات الشركات).
+                </div>
+
+                <div class="row g-3 mb-3 align-items-end">
+                    <div class="col-md-7">
+                        <label class="form-label fw-bold small text-muted">اختر الشركة:</label>
+                        <select id="ccCompanySelect" class="form-select fw-bold" onchange="window.loadCompanyCollectionPreview()">
+                            <option value="">-- اختر الشركة --</option>
+                            {% for comp in companies %}
+                            <option value="{{ comp.id }}">{{ comp.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-5">
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" id="ccIncludePending" checked>
+                            <label class="form-check-label small fw-bold" for="ccIncludePending">تضمين القيد الجاري في نفس الورقة</label>
+                        </div>
+                        <div class="form-check form-switch d-none" id="ccSelectedOnlyWrap">
+                            <input class="form-check-input" type="checkbox" id="ccSelectedOnly" checked onchange="window.loadCompanyCollectionPreview()">
+                            <label class="form-check-label small fw-bold text-primary" for="ccSelectedOnly" id="ccSelectedOnlyLabel">المحددة فقط</label>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="ccDateScopeNotice" class="alert alert-primary py-1 px-2 small fw-bold d-none mb-3"></div>
+
+                <div id="ccPreviewLoading" class="text-center py-4 d-none">
+                    <div class="spinner-border text-info spinner-border-sm me-2"></div>
+                    <span class="small fw-bold text-muted">جاري حساب أوردرات التحصيل والقيد...</span>
+                </div>
+
+                <div id="ccPreviewEmpty" class="text-center py-4 text-muted small">
+                    اختر الشركة من القائمة لعرض ملخص التحصيل والقيد.
+                </div>
+
+                <div id="ccPreviewSummary" class="d-none">
+                    <div class="row g-2 mb-3 text-center">
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded border bg-success bg-opacity-10">
+                                <div class="small text-muted fw-bold">تم التوصيل (جديد)</div>
+                                <div class="fs-5 fw-bold text-success" id="ccDelCount">0</div>
+                                <div class="small fw-bold text-dark" id="ccDelNet">0.00 ج.م</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded border bg-warning bg-opacity-10">
+                                <div class="small text-muted fw-bold">تسليم جزئي (جديد)</div>
+                                <div class="fs-5 fw-bold text-warning" id="ccParCount">0</div>
+                                <div class="small fw-bold text-dark" id="ccParNet">0.00 ج.م</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded border bg-primary bg-opacity-10">
+                                <div class="small text-muted fw-bold">إجمالي التحصيل</div>
+                                <div class="fs-5 fw-bold text-primary" id="ccTotCount">0</div>
+                                <div class="small fw-bold text-primary" id="ccTotNet">0.00 ج.م</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-2 rounded border bg-secondary bg-opacity-10">
+                                <div class="small text-muted fw-bold">القيد الجاري</div>
+                                <div class="fs-5 fw-bold text-secondary" id="ccPenCount">0</div>
+                                <div class="small fw-bold text-muted" id="ccPenNet">0.00 ج.م</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-muted">ملاحظات على التقفيلة (اختياري):</label>
+                        <input type="text" id="ccNotesInput" class="form-control form-control-sm" placeholder="مثال: تحصيل دفعة يوم 26/12...">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light d-flex justify-content-between flex-wrap gap-2">
+                <a href="{{ url_for('company_accounting') }}" id="ccHistoryLink" data-turbo="false" class="btn btn-sm btn-outline-secondary fw-bold">
+                    <i class="fa-solid fa-clock-rotate-left me-1"></i> سجل تقفيلات الشركة
+                </a>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button type="button" id="ccExportOnlyBtn" class="btn btn-sm btn-outline-success fw-bold" onclick="window.downloadCompanyCollectionPreview()" disabled>
+                        <i class="fa-solid fa-file-excel me-1"></i> تحميل الشيت للمراجعة فقط
+                    </button>
+                    <button type="button" id="ccCloseAndExportBtn" class="btn btn-sm btn-info text-white fw-bold" onclick="window.confirmCloseCompanyCollection()" disabled>
+                        <i class="fa-solid fa-lock me-1"></i> تأكيد التقفيل + تحميل الشيت
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function() {
+    function getCheckedOrderIds() {
+        return Array.from(document.querySelectorAll('.order-checkbox:checked')).map(cb => cb.value);
+    }
+
+    function getActiveDatesFromFilter() {
+        return Array.from(document.querySelectorAll('input[type="checkbox"][name="order_date"]:checked')).map(cb => cb.value);
+    }
+
+    function getFirstSelectedCompanyId() {
+        const checked = Array.from(document.querySelectorAll('input[type="checkbox"][name="company_id"]:checked'))
+            .map(cb => cb.value)
+            .filter(v => /^\d+$/.test(v));
+        return checked.length === 1 ? checked[0] : '';
+    }
+
+    window.openCompanyCollectionModal = function(preselectedCompId) {
+        const modalEl = document.getElementById('companyCollectionModal');
+        const sel = document.getElementById('ccCompanySelect');
+        if (!modalEl || !sel) return;
+
+        const cid = preselectedCompId || getFirstSelectedCompanyId();
+        if (cid) sel.value = String(cid);
+
+        const checkedIds = getCheckedOrderIds();
+        const selWrap = document.getElementById('ccSelectedOnlyWrap');
+        const selCb = document.getElementById('ccSelectedOnly');
+        const selLbl = document.getElementById('ccSelectedOnlyLabel');
+        if (checkedIds.length > 0 && selWrap && selCb && selLbl) {
+            selWrap.classList.remove('d-none');
+            selCb.checked = true;
+            selLbl.textContent = `الأوردرات المحددة فقط (${checkedIds.length})`;
+        } else if (selWrap && selCb) {
+            selWrap.classList.add('d-none');
+            selCb.checked = false;
+        }
+
+        const dates = getActiveDatesFromFilter();
+        const dtNotice = document.getElementById('ccDateScopeNotice');
+        if (dtNotice) {
+            if (dates.length > 0 && checkedIds.length === 0) {
+                dtNotice.textContent = `مطبّق فلتر التاريخ على التحصيل: ${dates.join(' ، ')} (القيد يجلب كل القيد الجاري للشركة)`;
+                dtNotice.classList.remove('d-none');
+            } else {
+                dtNotice.classList.add('d-none');
+            }
+        }
+
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        modal.show();
+        window.loadCompanyCollectionPreview();
+    };
+
+    function buildCollectionQueryParams() {
+        const sel = document.getElementById('ccCompanySelect');
+        const cid = sel ? sel.value : '';
+        const params = new URLSearchParams();
+        if (cid) params.set('company_id', cid);
+        const incPen = document.getElementById('ccIncludePending');
+        params.set('include_pending', (incPen && incPen.checked) ? '1' : '0');
+
+        const selCb = document.getElementById('ccSelectedOnly');
+        const checkedIds = getCheckedOrderIds();
+        if (selCb && selCb.checked && checkedIds.length > 0) {
+            params.set('order_ids_csv', checkedIds.join(','));
+        } else {
+            getActiveDatesFromFilter().forEach(d => params.append('order_date', d));
+        }
+        return params;
+    }
+
+    window.loadCompanyCollectionPreview = async function() {
+        const sel = document.getElementById('ccCompanySelect');
+        const cid = sel ? sel.value : '';
+        const loading = document.getElementById('ccPreviewLoading');
+        const empty = document.getElementById('ccPreviewEmpty');
+        const summary = document.getElementById('ccPreviewSummary');
+        const exportBtn = document.getElementById('ccExportOnlyBtn');
+        const closeBtn = document.getElementById('ccCloseAndExportBtn');
+        const histLink = document.getElementById('ccHistoryLink');
+
+        if (histLink) {
+            histLink.href = cid ? `/accounting/company?company_id=${encodeURIComponent(cid)}` : '/accounting/company';
+        }
+
+        if (!cid) {
+            if (loading) loading.classList.add('d-none');
+            if (summary) summary.classList.add('d-none');
+            if (empty) { empty.textContent = 'اختر الشركة من القائمة لعرض ملخص التحصيل والقيد.'; empty.classList.remove('d-none'); }
+            if (exportBtn) exportBtn.disabled = true;
+            if (closeBtn) closeBtn.disabled = true;
+            return;
+        }
+
+        if (loading) loading.classList.remove('d-none');
+        if (empty) empty.classList.add('d-none');
+        if (summary) summary.classList.add('d-none');
+
+        try {
+            const params = buildCollectionQueryParams();
+            const resp = await fetch(`/api/company_collection/preview?${params.toString()}`, { credentials: 'same-origin' });
+            const data = await resp.json();
+            if (loading) loading.classList.add('d-none');
+
+            if (!resp.ok || !data.ok) {
+                if (empty) { empty.textContent = data.error || 'تعذر تحميل البيانات.'; empty.classList.remove('d-none'); }
+                return;
+            }
+
+            const fmt = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
+            document.getElementById('ccDelCount').textContent = data.delivered_count;
+            document.getElementById('ccDelNet').textContent = fmt(data.delivered_net);
+            document.getElementById('ccParCount').textContent = data.partial_count;
+            document.getElementById('ccParNet').textContent = fmt(data.partial_net);
+            document.getElementById('ccTotCount').textContent = data.total_collection_count;
+            document.getElementById('ccTotNet').textContent = fmt(data.total_net);
+            document.getElementById('ccPenCount').textContent = data.pending_count;
+            document.getElementById('ccPenNet').textContent = fmt(data.pending_net);
+
+            if (summary) summary.classList.remove('d-none');
+            if (exportBtn) exportBtn.disabled = (data.total_collection_count === 0 && data.pending_count === 0);
+            if (closeBtn) closeBtn.disabled = (data.total_collection_count === 0);
+        } catch (err) {
+            if (loading) loading.classList.add('d-none');
+            if (empty) { empty.textContent = 'تعذر الاتصال بالخادم.'; empty.classList.remove('d-none'); }
+        }
+    };
+
+    window.downloadCompanyCollectionPreview = function() {
+        const params = buildCollectionQueryParams();
+        window.location.href = `/accounting/company/collection/export?${params.toString()}`;
+    };
+
+    window.confirmCloseCompanyCollection = async function() {
+        const closeBtn = document.getElementById('ccCloseAndExportBtn');
+        const params = buildCollectionQueryParams();
+        const notes = (document.getElementById('ccNotesInput')?.value || '').trim();
+        if (notes) params.set('notes', notes);
+
+        if (closeBtn) {
+            closeBtn.disabled = true;
+            closeBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> جاري التقفيل...';
+        }
+
+        try {
+            const resp = await fetch('/accounting/company/collection/close', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                },
+                body: params.toString()
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                alert(data.error || 'تعذر تقفيل التحصيل.');
+                if (closeBtn) {
+                    closeBtn.disabled = false;
+                    closeBtn.innerHTML = '<i class="fa-solid fa-lock me-1"></i> تأكيد التقفيل + تحميل الشيت';
+                }
+                return;
+            }
+
+            // Trigger Excel download immediately, then reload to update badges & counts
+            if (data.excel_url) {
+                window.location.href = data.excel_url;
+            }
+            setTimeout(() => window.location.reload(), 900);
+        } catch (err) {
+            alert('تعذر الاتصال بالخادم، حاول مرة أخرى.');
+            if (closeBtn) {
+                closeBtn.disabled = false;
+                closeBtn.innerHTML = '<i class="fa-solid fa-lock me-1"></i> تأكيد التقفيل + تحميل الشيت';
+            }
+        }
+    };
 })();
 </script>
 

@@ -555,6 +555,156 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Closed Company Collection Sheets History (سجل تقفيلات تحصيل الشركة) -->
+            <div class="card shadow-sm border-0 mb-4 bg-light">
+                <div class="card-header bg-white fw-bold py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <span>
+                        <i class="fa-solid fa-file-invoice-dollar me-2 text-info"></i> سجل تقفيلات تحصيل الشركة (الكشوفات المقفولة)
+                        <span class="badge bg-info text-dark ms-1">{{ company_settlements|length }}</span>
+                    </span>
+                    <div class="d-flex gap-2">
+                        <a href="{{ url_for('export_company_collection_preview', company_id=selected_company.id) }}" data-turbo="false" class="btn btn-sm btn-outline-success fw-bold">
+                            <i class="fa-solid fa-file-excel me-1"></i> تحميل شيت المراجعة (تحصيل + قيد)
+                        </a>
+                        <form method="POST" action="{{ url_for('close_company_collection') }}" class="m-0" data-turbo="false" onsubmit="return confirm('تأكيد تقفيل كل الأوردرات المُسلّمة الغير محصّلة لهذه الشركة وحفظها في السجل؟ (بدون أي أثر على الخزينة)');">
+                            <input type="hidden" name="company_id" value="{{ selected_company.id }}">
+                            <input type="hidden" name="include_pending" value="1">
+                            <button type="submit" class="btn btn-sm btn-info text-white fw-bold">
+                                <i class="fa-solid fa-lock me-1"></i> تقفيل التحصيل الجديد
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                        <table class="table table-hover mb-0 align-middle text-center">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th>#</th>
+                                    <th>التاريخ</th>
+                                    <th>تم التوصيل</th>
+                                    <th>تسليم جزئي</th>
+                                    <th>القيد وقتها</th>
+                                    <th>صافي التحصيل (بدون شحن)</th>
+                                    <th>ملاحظات</th>
+                                    <th>إجراءات</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for cs in company_settlements %}
+                                <tr>
+                                    <td class="fw-bold text-muted">#{{ cs.id }}</td>
+                                    <td><small class="text-muted">{{ cs.settled_at.strftime('%Y-%m-%d %I:%M %p') if cs.settled_at else '-' }}</small></td>
+                                    <td><span class="badge bg-success">{{ cs.delivered_count }}</span></td>
+                                    <td><span class="badge bg-warning text-dark">{{ cs.partial_count }}</span></td>
+                                    <td><span class="badge bg-secondary">{{ cs.pending_count }}</span></td>
+                                    <td class="fw-bold text-primary">{{ "{:,.2f}".format(cs.total_net or 0) }} ج.م</td>
+                                    <td><small class="text-muted">{{ cs.notes or '-' }}</small></td>
+                                    <td>
+                                        <div class="d-inline-flex gap-1">
+                                            <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="window.viewCompanySettlement({{ cs.id }})" title="عرض تفاصيل التقفيلة">
+                                                <i class="fa-solid fa-eye"></i>
+                                            </button>
+                                            <a href="{{ url_for('export_company_settlement_excel', settlement_id=cs.id) }}" data-turbo="false" class="btn btn-sm btn-outline-success fw-bold" title="تحميل شيت الإكسيل (تحصيل + قيد)">
+                                                <i class="fa-solid fa-file-excel"></i>
+                                            </a>
+                                            <form method="POST" action="{{ url_for('unclose_company_settlement', settlement_id=cs.id) }}" class="m-0" data-turbo="false" onsubmit="return confirm('فك التقفيلة #{{ cs.id }} وإرجاع أوردراتها لحالة غير محصّل للشركة؟');">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger fw-bold" title="فك التقفيل">
+                                                    <i class="fa-solid fa-lock-open"></i>
+                                                </button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                {% else %}
+                                <tr><td colspan="8" class="text-center text-muted py-3">لم يتم تقفيل أي كشف تحصيل لهذه الشركة بعد</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Company Settlement Detail Modal -->
+            <div class="modal fade" id="companySettlementDetailModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                    <div class="modal-content border-0 shadow text-end">
+                        <div class="modal-header bg-dark text-white">
+                            <h6 class="modal-title fw-bold" id="csDetailTitle"><i class="fa-solid fa-file-invoice-dollar me-2 text-info"></i> تفاصيل تقفيلة التحصيل</h6>
+                            <button type="button" class="btn-close btn-close-white ms-0 me-auto" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body p-3" id="csDetailBody">
+                            <div class="text-center py-4 text-muted">جاري التحميل...</div>
+                        </div>
+                        <div class="modal-footer bg-light py-2 d-flex justify-content-between">
+                            <a href="#" id="csDetailExcelLink" data-turbo="false" class="btn btn-sm btn-success fw-bold">
+                                <i class="fa-solid fa-file-excel me-1"></i> تحميل الشيت (Excel)
+                            </a>
+                            <button type="button" class="btn btn-sm btn-secondary fw-bold" data-bs-dismiss="modal">إغلاق</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <script>
+                window.viewCompanySettlement = async function(settlementId) {
+                    const modalEl = document.getElementById('companySettlementDetailModal');
+                    const titleEl = document.getElementById('csDetailTitle');
+                    const bodyEl = document.getElementById('csDetailBody');
+                    const excelEl = document.getElementById('csDetailExcelLink');
+                    if (!modalEl || !bodyEl) return;
+
+                    bodyEl.innerHTML = '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm text-info me-2"></div>جاري التحميل...</div>';
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+                    try {
+                        const resp = await fetch(`/api/company_settlement/${settlementId}`, { credentials: 'same-origin' });
+                        const data = await resp.json();
+                        if (!resp.ok || data.error) {
+                            bodyEl.innerHTML = `<div class="alert alert-danger">${data.error || 'تعذر التحميل'}</div>`;
+                            return;
+                        }
+                        if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-file-invoice-dollar me-2 text-info"></i> تقفيلة #${data.id} — ${data.company_name} (${data.settled_at})`;
+                        if (excelEl) excelEl.href = data.excel_url;
+
+                        const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const sections = [
+                            { key: 'delivered', title: 'أولاً: تم التوصيل', badge: 'bg-success' },
+                            { key: 'partial', title: 'ثانياً: تسليم جزئي (مرتجع)', badge: 'bg-warning text-dark' },
+                            { key: 'pending', title: 'ثالثاً: القيد الجاري وقت التقفيل', badge: 'bg-secondary' }
+                        ];
+
+                        let html = `<div class="alert alert-info py-2 small fw-bold mb-3">
+                            تم التوصيل: ${data.delivered_count} | تسليم جزئي: ${data.partial_count} | القيد وقتها: ${data.pending_count} | <strong>صافي التحصيل المطلوب: ${Number(data.total_net || 0).toLocaleString('en-US', {minimumFractionDigits: 2})} ج.م</strong>
+                        </div>`;
+
+                        sections.forEach(sec => {
+                            const rows = (data.items || []).filter(it => it.section === sec.key);
+                            if (rows.length === 0) return;
+                            html += `<h6 class="fw-bold mt-3 mb-2"><span class="badge ${sec.badge} me-1">${rows.length}</span> ${sec.title}</h6>`;
+                            html += `<div class="table-responsive"><table class="table table-sm table-bordered align-middle text-center small mb-2">
+                                <thead class="table-light"><tr><th>البوليصة</th><th>العميل</th><th>التليفون</th><th>الإجمالي بالشحن</th><th>الشحن</th><th>الصافي</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>`;
+                            rows.forEach(r => {
+                                html += `<tr>
+                                    <td class="fw-bold font-monospace">${esc(r.tracking_number)}</td>
+                                    <td>${esc(r.client_name)}</td>
+                                    <td>${esc(r.phone)}</td>
+                                    <td>${Number(r.cod || 0).toLocaleString('en-US')}</td>
+                                    <td>${Number(r.shipping_fee || 0).toLocaleString('en-US')}</td>
+                                    <td class="fw-bold text-primary">${Number(r.net_amount || 0).toLocaleString('en-US')}</td>
+                                    <td class="text-start">${esc(r.status)}</td>
+                                    <td>${esc(r.order_date)}</td>
+                                </tr>`;
+                            });
+                            html += `</tbody></table></div>`;
+                        });
+                        bodyEl.innerHTML = html;
+                    } catch (err) {
+                        bodyEl.innerHTML = '<div class="alert alert-danger">تعذر الاتصال بالخادم.</div>';
+                    }
+                };
+            </script>
             
             {% endif %}
     </div>

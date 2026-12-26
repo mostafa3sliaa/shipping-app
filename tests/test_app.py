@@ -2629,4 +2629,112 @@ def test_cross_filtered_dropdown_counts_exact_on_every_combination(client):
     assert 'مندوب 2 (2)' in extract_dropdown(html_multi, 'courierDropdownBtn')
 
 
+def test_company_collection_close_single_sheet_excel_and_zero_capital_impact(client):
+    """Closing company collection marks delivered+partial orders collected, exports 1-sheet Excel with pending orders below, and does NOT touch treasury/company debt."""
+    import io
+    from openpyxl import load_workbook
+    from app import get_companies_overall_debt, CompanySettlement
+
+    with app.app_context():
+        comp = Company(name='تاجر التحصيل')
+        cour = Courier(name='مندوب التحصيل')
+        db.session.add_all([comp, cour])
+        db.session.flush()
+
+        o_del1 = Order(tracking_number='CC-DEL-1', company_id=comp.id, client_name='عميل 1', cod=500.0, shipping_fee=50.0, status='تم التوصيل', collected_amount=500.0)
+        o_del2 = Order(tracking_number='CC-DEL-2', company_id=comp.id, client_name='عميل 2', cod=500.0, shipping_fee=50.0, status='تم التوصيل', collected_amount=500.0)
+        o_par = Order(tracking_number='CC-PAR-1', company_id=comp.id, client_name='عميل جزئي', cod=720.0, shipping_fee=70.0, status='تسليم جزئي / مرتجع', collected_amount=395.0)
+        o_pen1 = Order(tracking_number='CC-PEN-1', company_id=comp.id, client_name='قيد مخزن', cod=400.0, shipping_fee=50.0, status='مخزن')
+        o_pen2 = Order(tracking_number='CC-PEN-2', company_id=comp.id, courier_id=cour.id, client_name='قيد مندوب', cod=600.0, shipping_fee=50.0, status='مع المندوب')
+        db.session.add_all([o_del1, o_del2, o_par, o_pen1, o_pen2])
+        db.session.commit()
+        comp_id = comp.id
+        pen1_id = o_pen1.id
+        debt_before = get_companies_overall_debt()
+        tx_count_before = TreasuryTransaction.query.count()
+
+    # 1. Status filter: delivered_uncollected returns 3 orders (2 delivered + 1 partial)
+    html_unc = client.get(f'/?tab=orders&company_id={comp_id}&status=delivered_uncollected').get_data(as_text=True)
+    tbody_unc = html_unc.split('id="orders-tbody"')[1].split('</tbody>')[0]
+    assert 'CC-DEL-1' in tbody_unc and 'CC-DEL-2' in tbody_unc and 'CC-PAR-1' in tbody_unc
+    assert 'CC-PEN-1' not in tbody_unc
+
+    # 2. Preview API
+    r_prev = client.get(f'/api/company_collection/preview?company_id={comp_id}')
+    assert r_prev.status_code == 200
+    prev = r_prev.get_json()
+    assert prev['delivered_count'] == 2
+    assert prev['delivered_net'] == 900.0
+    assert prev['partial_count'] == 1
+    assert prev['partial_net'] == 325.0
+    assert prev['total_net'] == 1225.0
+    assert prev['pending_count'] == 2
+
+    # 3. Close collection via AJAX
+    r_close = client.post(
+        '/accounting/company/collection/close',
+        data={'company_id': str(comp_id), 'include_pending': '1', 'notes': 'تقفيلة دفعة 1'},
+        headers={'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'}
+    )
+    assert r_close.status_code == 200
+    closed = r_close.get_json()
+    assert closed['ok'] is True
+    assert closed['total_net'] == 1225.0
+    settlement_id = closed['settlement_id']
+
+    # Verify ZERO impact on treasury or company debt!
+    with app.app_context():
+        assert get_companies_overall_debt() == debt_before
+        assert TreasuryTransaction.query.count() == tx_count_before
+
+    # 4. Download saved Excel and verify single-sheet top-to-bottom structure: Delivered -> Partial -> Grand Total -> Pending
+    r_xls = client.get(f'/accounting/company/settlement/{settlement_id}/excel')
+    assert r_xls.status_code == 200
+    wb = load_workbook(io.BytesIO(r_xls.data))
+    assert len(wb.sheetnames) == 1
+    ws = wb.active
+    all_rows_text = [' | '.join(str(c.value or '') for c in row) for row in ws.iter_rows()]
+    joined = '\n'.join(all_rows_text)
+    idx_del = joined.index('أولاً: تم التوصيل')
+    idx_par = joined.index('ثانياً: تسليم جزئي')
+    idx_tot = joined.index('الإجمالي الكلي للتحصيل المطلوب للشركة')
+    idx_pen = joined.index('ثالثاً: القيد الجاري')
+    assert idx_del < idx_par < idx_tot < idx_pen
+    assert 'CC-DEL-1' in joined and 'CC-DEL-2' in joined
+    assert 'CC-PAR-1' in joined and 'المُسلّم: 325' in joined and 'المرتجع: 325' in joined
+    assert '1225' in joined
+    assert 'CC-PEN-1' in joined and 'CC-PEN-2' in joined
+
+    # 5. Next day: 1 pending order gets delivered + 1 new order arrives -> preview shows ONLY the 1 new delivered!
+    with app.app_context():
+        p1 = db.session.get(Order, pen1_id)
+        p1.status = 'تم التوصيل'
+        p1.collected_amount = 400.0
+        o_new = Order(tracking_number='CC-NEW-1', company_id=comp_id, client_name='جديد', cod=300.0, shipping_fee=50.0, status='مخزن')
+        db.session.add(o_new)
+        db.session.commit()
+
+    r_prev2 = client.get(f'/api/company_collection/preview?company_id={comp_id}')
+    prev2 = r_prev2.get_json()
+    assert prev2['delivered_count'] == 1
+    assert prev2['delivered_net'] == 350.0
+    assert prev2['partial_count'] == 0
+    assert prev2['pending_count'] == 2  # CC-PEN-2 + CC-NEW-1
+
+    # Filter company_collected returns the 3 previously closed orders
+    html_coll = client.get(f'/?tab=orders&company_id={comp_id}&status=company_collected').get_data(as_text=True)
+    tbody_coll = html_coll.split('id="orders-tbody"')[1].split('</tbody>')[0]
+    assert 'CC-DEL-1' in tbody_coll and 'CC-DEL-2' in tbody_coll and 'CC-PAR-1' in tbody_coll
+    assert 'CC-PEN-1' not in tbody_coll
+
+    # 6. Unclose restores the 3 orders to uncollected with zero treasury impact
+    r_un = client.post(f'/accounting/company/settlement/{settlement_id}/unclose', follow_redirects=True)
+    assert r_un.status_code == 200
+    r_prev3 = client.get(f'/api/company_collection/preview?company_id={comp_id}')
+    prev3 = r_prev3.get_json()
+    assert prev3['delivered_count'] == 3
+    assert prev3['partial_count'] == 1
+
+
+
 
