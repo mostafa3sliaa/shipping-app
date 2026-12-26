@@ -2863,6 +2863,25 @@ def test_deleting_delivered_orders_does_not_deduct_from_treasury(client):
         assert cash == 5000.0
         assert TreasuryTransaction.query.filter_by(tx_type='إلغاء_تسليم').count() == 0
 
+        # Profit from those 2 deleted orders (20 + 45 = 65) MUST be preserved in Collected Profit!
+        from app import get_company_profit_data
+        comp_prof, earned, resets, cnt, _ = get_company_profit_data()
+        assert comp_prof == 65.0
+        assert cnt == 2
+
+    # Monthly profit reset archives the 65.0 banked profit and resets current cycle cleanly to 0.00
+    r_reset = client.post('/treasury/reset_profit', data={'notes': 'أرباح الشهر'}, follow_redirects=True)
+    assert r_reset.status_code == 200
+    with app.app_context():
+        from app import get_company_profit_data, ProfitArchive
+        comp_prof2, _, _, cnt2, archives = get_company_profit_data()
+        assert comp_prof2 == 0.0
+        assert cnt2 == 0
+        assert len(archives) == 1
+        assert archives[0].profit_amount == 65.0
+        assert archives[0].orders_count == 2
+
+
 
 
 

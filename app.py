@@ -470,10 +470,22 @@ def logout():
     flash('تم تسجيل الخروج', 'info')
     return redirect(url_for('login'))
 
+def _calc_order_shipping_profit(status, shipping_fee, courier_fee, collected_amount):
+    """Single source of truth for net shipping profit of a single courier-settled order."""
+    ship = shipping_fee or 0.0
+    fee = courier_fee or 0.0
+    if status in ('تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي'):
+        return ship - fee
+    if status in ('مرتجع', 'مرتجع شركة') and collected_amount is not None and collected_amount > 0:
+        return min(collected_amount, ship) - fee
+    return 0.0
+
+
 def get_company_profit_data():
     """
     Calculate collected net shipping profit strictly from unarchived settled orders
-    (courier_settled == True and profit_archived is False/None).
+    (courier_settled == True and profit_archived is False/None) PLUS any banked profit
+    preserved from deleted unarchived orders ('ربح_أوردر_محذوف').
     Returns (company_profit, total_earned, total_profit_resets, profit_orders_count, profit_archives).
     """
     active_settled = db.session.query(
@@ -492,14 +504,16 @@ def get_company_profit_data():
 
     total_earned = 0.0
     for st, ship_v, fee_v, coll_v in active_settled:
-        ship = ship_v or 0.0
-        fee = fee_v or 0.0
-        if st in ['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']:
-            profit = ship - fee
-        else:
-            coll = coll_v or ship
-            profit = min(coll, ship) - fee
-        total_earned += profit
+        total_earned += _calc_order_shipping_profit(st, ship_v, fee_v, coll_v)
+
+    # Include banked profit from settled orders deleted during the current cycle (never lost on cleanup!)
+    banked_rows = db.session.query(
+        TreasuryTransaction.amount,
+        TreasuryTransaction.entity_id
+    ).filter_by(tx_type='ربح_أوردر_محذوف').all()
+    banked_profit = sum(float(a or 0.0) for a, _ in banked_rows)
+    banked_count = sum(int(cnt or 0) for _, cnt in banked_rows)
+    total_earned += banked_profit
 
     try:
         profit_archives = ProfitArchive.query.order_by(ProfitArchive.reset_at.desc(), ProfitArchive.id.desc()).all()
@@ -508,7 +522,7 @@ def get_company_profit_data():
         profit_archives = []
 
     # Before the first ProfitArchive reset, preserve legacy تصفير_أرباح offset so existing displayed profit stays exact.
-    # Once a ProfitArchive reset is performed, all prior orders are marked profit_archived=True so current cycle starts clean at 0.
+    # Once a ProfitArchive reset is performed, all prior orders & banked rows are archived so current cycle starts clean at 0.
     if not profit_archives:
         total_profit_resets = db.session.query(
             db.func.sum(TreasuryTransaction.amount)
@@ -517,7 +531,7 @@ def get_company_profit_data():
         total_profit_resets = 0.0
 
     company_profit = max(0.0, total_earned - total_profit_resets)
-    return round(company_profit, 2), round(total_earned, 2), round(total_profit_resets, 2), len(active_settled), profit_archives
+    return round(company_profit, 2), round(total_earned, 2), round(total_profit_resets, 2), len(active_settled) + banked_count, profit_archives
 
 def get_companies_overall_debt():
     all_settled_orders = db.session.query(
@@ -1901,14 +1915,47 @@ def scan():
 def _bulk_delete_orders_fast(target_order_ids, orders_meta=None):
     """
     Crash-proof, fast chunked deletion of orders:
-    1. Preserves treasury cash/wallet balances (deleting old delivered/returned orders for cleanup must NOT reverse historical cash!).
-    2. Deletes dependent CourierSettlementOrder rows and unlinks CompanySettlementOrder snapshots.
-    3. Bulk deletes Order rows in chunks of 1000 (finishes 5,000+ rows in < 0.5s).
+    1. Preserves treasury cash/wallet balances (deleting old delivered/returned orders never reverses historical cash).
+    2. Banks unarchived shipping profit of deleted settled orders into a single 'ربح_أوردر_محذوف' row (method='أرباح')
+       so the Collected Profit card stays 100% intact until the user manually resets the monthly cycle!
+    3. Deletes dependent CourierSettlementOrder rows and unlinks CompanySettlementOrder snapshots.
+    4. Bulk deletes Order rows in chunks of 1000 (finishes 5,000+ rows in < 0.5s).
     """
     if not target_order_ids:
         return 0
 
     chunk_size = 1000
+    banked_profit = 0.0
+    banked_count = 0
+    for i in range(0, len(target_order_ids), chunk_size):
+        chunk = target_order_ids[i:i + chunk_size]
+        profit_rows = db.session.query(
+            Order.status,
+            Order.shipping_fee,
+            Order.courier_fee,
+            Order.collected_amount
+        ).filter(
+            Order.id.in_(chunk),
+            Order.courier_settled == True,
+            or_(Order.profit_archived == False, Order.profit_archived.is_(None)),
+            or_(
+                Order.status.in_(['تم التوصيل', 'تسليم جزئي / مرتجع', 'مرتجع شركة جزئي']),
+                and_(Order.status.in_(['مرتجع', 'مرتجع شركة']), Order.collected_amount > 0)
+            )
+        ).all()
+        for st, ship_v, fee_v, coll_v in profit_rows:
+            banked_profit += _calc_order_shipping_profit(st, ship_v, fee_v, coll_v)
+            banked_count += 1
+
+    if banked_count > 0:
+        db.session.add(TreasuryTransaction(
+            amount=round(banked_profit, 2),
+            method='أرباح',
+            tx_type='ربح_أوردر_محذوف',
+            entity_id=banked_count,
+            notes=f'حفظ أرباح {banked_count} أوردر تم مسحهم للتنظيف'
+        ))
+
     deleted_total = 0
     for i in range(0, len(target_order_ids), chunk_size):
         chunk = target_order_ids[i:i + chunk_size]
@@ -2326,6 +2373,8 @@ def order_settlement_edit(order_id):
 def reset_db():
     try:
         # Delete all records from all tables
+        db.session.query(CompanySettlementOrder).delete()
+        db.session.query(CompanySettlement).delete()
         db.session.query(ProfitArchive).delete()
         db.session.query(CourierAccountTx).delete()
         db.session.query(CourierSettlementOrder).delete()
@@ -3239,11 +3288,14 @@ def treasury_reset_profit():
             )
             db.session.add(tx)
 
-            # 3. Archive all currently settled orders so current cycle count & profit reset cleanly to 0!
+            # 3. Archive all currently settled orders & banked deleted-order profits so current cycle resets cleanly to 0!
             Order.query.filter(
                 Order.courier_settled == True,
                 or_(Order.profit_archived == False, Order.profit_archived.is_(None))
             ).update({Order.profit_archived: True}, synchronize_session=False)
+            TreasuryTransaction.query.filter_by(tx_type='ربح_أوردر_محذوف').update(
+                {TreasuryTransaction.tx_type: 'ربح_أوردر_محذوف_مؤرشف'}, synchronize_session=False
+            )
 
             db.session.commit()
             flash(f'تم تصفير وحفظ أرباح الدورة ({period_label}): {orders_count} شحنة بأرباح {current_displayed_profit:,.2f} ج.م بنجاح! وبدأ العداد من صفر.', 'success')
