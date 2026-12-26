@@ -1901,34 +1901,12 @@ def scan():
 def _bulk_delete_orders_fast(target_order_ids, orders_meta=None):
     """
     Crash-proof, fast chunked deletion of orders:
-    1. Reverses treasury collection for any courier-settled orders with positive net cash.
-    2. Deletes dependent CourierSettlementOrder rows explicitly (avoids NOT NULL update errors).
-    3. Bulk deletes Order rows in chunks of 500 (finishes 5,000+ rows in < 0.5s).
+    1. Preserves treasury cash/wallet balances (deleting old delivered/returned orders for cleanup must NOT reverse historical cash!).
+    2. Deletes dependent CourierSettlementOrder rows and unlinks CompanySettlementOrder snapshots.
+    3. Bulk deletes Order rows in chunks of 1000 (finishes 5,000+ rows in < 0.5s).
     """
     if not target_order_ids:
         return 0
-
-    if orders_meta is None:
-        orders_meta = db.session.query(
-            Order.id,
-            Order.tracking_number,
-            Order.courier_id,
-            Order.courier_settled,
-            Order.collected_amount,
-            Order.courier_fee
-        ).filter(Order.id.in_(target_order_ids)).all()
-
-    for oid, trk, cid, settled, coll, fee in orders_meta:
-        net_amount = (coll or 0.0) - (fee or 0.0)
-        if settled and net_amount > 0:
-            reversal_tx = TreasuryTransaction(
-                amount=-net_amount,
-                method='كاش',
-                tx_type='إلغاء_تسليم',
-                entity_id=cid,
-                notes=f'خصم من الخزينة للأوردر {trk} (مسح الأوردر)'
-            )
-            db.session.add(reversal_tx)
 
     chunk_size = 1000
     deleted_total = 0

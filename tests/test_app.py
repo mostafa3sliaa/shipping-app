@@ -2841,6 +2841,30 @@ def test_upload_respects_excel_autofilter_hidden_rows(client):
         assert names == ['ظاهر 1', 'ظاهر 2', 'ظاهر 3', 'ظاهر 4']
 
 
+def test_deleting_delivered_orders_does_not_deduct_from_treasury(client):
+    """Deleting settled delivered orders for cleanup must NEVER deduct cash from treasury."""
+    with app.app_context():
+        comp = Company(name='شركة مسح آمن')
+        cour = Courier(name='مندوب مسح آمن')
+        db.session.add_all([comp, cour])
+        db.session.flush()
+        db.session.add(TreasuryTransaction(amount=5000.0, method='كاش', tx_type='تحصيل_من_مندوب', entity_id=cour.id))
+        o1 = Order(tracking_number='SAFE-DEL-1', company_id=comp.id, courier_id=cour.id, status='تم التوصيل', cod=500.0, shipping_fee=50.0, collected_amount=500.0, courier_fee=30.0, courier_settled=True)
+        o2 = Order(tracking_number='SAFE-DEL-2', company_id=comp.id, courier_id=cour.id, status='مرتجع شركة جزئي', cod=700.0, shipping_fee=70.0, collected_amount=400.0, courier_fee=25.0, courier_settled=True)
+        db.session.add_all([o1, o2])
+        db.session.commit()
+        ids = [str(o1.id), str(o2.id)]
+
+    res = client.post('/orders/bulk_action', data={'action': 'delete', 'order_ids': ids}, follow_redirects=True)
+    assert res.status_code == 200
+
+    with app.app_context():
+        cash = db.session.query(db.func.sum(TreasuryTransaction.amount)).filter_by(method='كاش').scalar() or 0.0
+        assert cash == 5000.0
+        assert TreasuryTransaction.query.filter_by(tx_type='إلغاء_تسليم').count() == 0
+
+
+
 
 
 
