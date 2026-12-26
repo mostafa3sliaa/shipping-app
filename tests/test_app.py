@@ -2105,7 +2105,16 @@ def test_excel_arabic_filter_filename_and_partial_company_return(client):
         assert updated.courier_fee == 25.0
         assert updated.courier_settled is True
 
-    # 2. Verify UI display when filtering by 'مرتجع شركة جزئي'
+    # 2. Verify UI display when filtering by 'مرتجع شركة' (combines both 'مرتجع شركة' & 'مرتجع شركة جزئي')
+    res_combined = client.get(f'/?tab=orders&company_id={comp_id}&status=مرتجع شركة')
+    assert res_combined.status_code == 200
+    combined_html = res_combined.get_data(as_text=True)
+    status_dd = combined_html.split('id="statusDropdownBtn"')[1].split('btn btn-sm btn-primary w-100 fw-bold">تطبيق')[0]
+    assert 'مرتجع شركة (1)' in status_dd
+    assert 'مرتجع شركة جزئي' not in status_dd
+    assert part_trk in combined_html
+
+    # Also verify direct 'مرتجع شركة جزئي' URL still works
     res_view = client.get(f'/?tab=orders&company_id={comp_id}&status=مرتجع شركة جزئي')
     assert res_view.status_code == 200
     html = res_view.get_data(as_text=True)

@@ -767,6 +767,8 @@ def _apply_order_filters(query, args_source, exclude=None, precomputed_duplicate
                         ))
                     elif s == 'company_collected':
                         st_conds.append(Order.company_collected == True)
+                    elif s == 'مرتجع شركة':
+                        st_names.extend(['مرتجع شركة', 'مرتجع شركة جزئي'])
                     else:
                         st_names.append(s)
                 if st_names:
@@ -1099,14 +1101,16 @@ def index():
         if st_val is None or st_val == '':
             status_none_count += cnt
         else:
-            named_status_map[st_val] = named_status_map.get(st_val, 0) + cnt
-    status_order_map = {'مخزن': 1, 'مع المندوب': 2, 'تم التوصيل': 3, 'تسليم جزئي / مرتجع': 4, 'مرتجع': 5, 'مرتجع شركة': 6, 'مرتجع شركة جزئي': 7, 'مؤجل': 8}
+            # Merge 'مرتجع شركة جزئي' into 'مرتجع شركة' in the Status filter dropdown
+            display_st = 'مرتجع شركة' if st_val == 'مرتجع شركة جزئي' else st_val
+            named_status_map[display_st] = named_status_map.get(display_st, 0) + cnt
+    status_order_map = {'مخزن': 1, 'مع المندوب': 2, 'تم التوصيل': 3, 'تسليم جزئي / مرتجع': 4, 'مرتجع': 5, 'مرتجع شركة': 6, 'مؤجل': 7}
     filter_statuses = [
         {'name': st_k, 'count': st_v}
         for st_k, st_v in sorted(named_status_map.items(), key=lambda x: status_order_map.get(x[0], 99))
     ]
     for sel_s in selected_statuses:
-        if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping', 'delivered_uncollected', 'company_collected'] and not any(s['name'] == sel_s for s in filter_statuses):
+        if sel_s not in ['all_returns', 'all_inclusive', 'none', 'refused_shipping', 'delivered_uncollected', 'company_collected', 'مرتجع شركة جزئي'] and not any(s['name'] == sel_s for s in filter_statuses):
             filter_statuses.append({'name': sel_s, 'count': 0})
 
     # 5. Cross-filtered Dates (all filters EXCEPT date)
