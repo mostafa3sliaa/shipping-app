@@ -965,6 +965,35 @@
         </div>
 
 
+        {% if selected_company_uncollected %}
+        <div class="alert alert-success border-2 border-success shadow-sm d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3 mb-3">
+            <div class="fw-bold small">
+                <i class="fa-solid fa-bell text-success me-1"></i>
+                يوجد لشركة <strong class="text-dark">{{ selected_company_uncollected.company_name }}</strong>:
+                {% if selected_company_uncollected.delivered_count > 0 %}
+                <span class="badge bg-success mx-1">{{ selected_company_uncollected.delivered_count }} تم التوصيل</span>
+                {% endif %}
+                {% if selected_company_uncollected.partial_count > 0 %}
+                <span class="badge bg-warning text-dark mx-1">{{ selected_company_uncollected.partial_count }} تسليم جزئي</span>
+                {% endif %}
+                <span class="text-danger">لم يتم تحصيلهم للشركة بعد</span>
+                — صافي التحصيل: <strong class="text-primary">{{ "{:,.2f}".format(selected_company_uncollected.total_net) }} ج.م</strong>
+                <span class="text-muted ms-2">({{ selected_company_uncollected.pending_count }} قيد | {{ selected_company_uncollected.returned_count }} مرتجع)</span>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+                <a href="{{ url_for('index', tab='orders', company_id=selected_company_uncollected.company_id, status='delivered_uncollected') }}" data-turbo="false" class="btn btn-sm btn-outline-primary fw-bold">
+                    <i class="fa-solid fa-eye me-1"></i> عرضهم
+                </a>
+                <a href="{{ url_for('export_company_collection_preview', company_id=selected_company_uncollected.company_id) }}" data-turbo="false" class="btn btn-sm btn-outline-success fw-bold">
+                    <i class="fa-solid fa-file-excel me-1"></i> شيت الشغل كله
+                </a>
+                <button type="button" class="btn btn-sm btn-success fw-bold" onclick="window.openCompanyCollectionModal({{ selected_company_uncollected.company_id }})">
+                    <i class="fa-solid fa-check-double me-1"></i> نعم، تم التحصيل + الشيت
+                </button>
+            </div>
+        </div>
+        {% endif %}
+
         <form action="{{ url_for('bulk_action') }}" method="POST" id="bulkForm" data-turbo="false" onsubmit="prepareBulkFormForSubmit()">
             <input type="hidden" name="apply_to_all_filtered" id="applyToAllFilteredField" value="0">
             <input type="hidden" name="order_ids_csv" id="orderIdsCsvField" value="">

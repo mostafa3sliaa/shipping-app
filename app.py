@@ -1169,7 +1169,31 @@ def index():
         if not scanned_orders:
             flash('لا يوجد أوردر مطابق للبحث!', 'danger')
     
+    # Compute automatic uncollected delivery alert banner when a single company is filtered in Orders tab
+    selected_company_uncollected = None
+    if len(selected_companies) == 1 and str(selected_companies[0]).isdigit():
+        sc_id = int(selected_companies[0])
+        sc_obj = db.session.get(Company, sc_id)
+        if sc_obj:
+            del_o, par_o, pen_o = _get_company_collection_buckets(sc_id)
+            if del_o or par_o:
+                del_r = [_format_collection_order_row(o, 'delivered') for o in del_o]
+                par_r = [_format_collection_order_row(o, 'partial') for o in par_o]
+                ret_cnt = sum(1 for o in pen_o if (o.status or '') in ('مرتجع', 'مرتجع بشحن'))
+                in_prog_cnt = len(pen_o) - ret_cnt
+                selected_company_uncollected = {
+                    'company_id': sc_obj.id,
+                    'company_name': sc_obj.name,
+                    'delivered_count': len(del_r),
+                    'partial_count': len(par_r),
+                    'total_count': len(del_r) + len(par_r),
+                    'total_net': round(sum(r['net_amount'] for r in del_r) + sum(r['net_amount'] for r in par_r), 2),
+                    'pending_count': in_prog_cnt,
+                    'returned_count': ret_cnt
+                }
+
     return render_template('index.html', 
+                           selected_company_uncollected=selected_company_uncollected,
                            total_orders=total_orders, 
                            total_goods=total_goods,
                            total_capital=total_capital,
@@ -2744,9 +2768,15 @@ def _build_company_collection_excel(company_name, delivered_rows, partial_rows, 
     ws.row_dimensions[row_idx].height = 26
     row_idx += 2
 
-    # Section 3: Pending Orders (القيد) in the SAME worksheet right below!
+    # Section 3 & 4: Pending Orders (القيد الجاري) + Returns (المرتجع) in the SAME worksheet right below!
     if include_pending and pending_rows:
-        write_section('ثالثاً: القيد الجاري (مخزن / مع المندوب / مرتجع / مؤجل)', pending_fill, pending_rows, 'إجمالي القيد الجاري')
+        return_fill = PatternFill(start_color='B91C1C', end_color='B91C1C', fill_type='solid')
+        in_progress_rows = [r for r in pending_rows if not str(r.get('status') or '').startswith('مرتجع')]
+        returned_rows = [r for r in pending_rows if str(r.get('status') or '').startswith('مرتجع')]
+        if in_progress_rows:
+            write_section('ثالثاً: القيد الجاري (مخزن / مع المندوب / مؤجل)', pending_fill, in_progress_rows, 'إجمالي القيد الجاري')
+        if returned_rows:
+            write_section('رابعاً: المرتجع', return_fill, returned_rows, 'إجمالي المرتجع')
 
     col_widths = [6, 15, 20, 16, 28, 22, 16, 11, 16, 34, 13]
     for col_i, w in enumerate(col_widths, start=1):
