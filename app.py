@@ -1532,7 +1532,22 @@ def upload_file():
             
         try:
             # Read directly from the file stream (works on serverless like Vercel)
-            df = pd.read_excel(file, header=None)
+            # For .xlsx files, respect Excel AutoFilter / hidden rows so filtered sheets import ONLY visible rows!
+            hidden_skipped = 0
+            if file.filename.lower().endswith('.xlsx'):
+                from openpyxl import load_workbook
+                wb = load_workbook(file, data_only=True)
+                ws = wb.active
+                visible_rows = []
+                for r_idx, row_vals in enumerate(ws.iter_rows(values_only=True), start=1):
+                    dim = ws.row_dimensions.get(r_idx)
+                    if dim is not None and dim.hidden:
+                        hidden_skipped += 1
+                        continue
+                    visible_rows.append(list(row_vals))
+                df = pd.DataFrame(visible_rows)
+            else:
+                df = pd.read_excel(file, header=None)
             success_count = 0
             
             def normalize_arabic(text):
@@ -1680,7 +1695,8 @@ def upload_file():
                     continue
                     
             db.session.commit()
-            flash(f'تم رفع وحفظ {success_count} أوردر بنجاح! راجع الأوردرات في هذا الجدول ثم يمكنك تحديدها جميعاً والضغط على (طباعة البوالص).', 'success')
+            hidden_note = f' (تم تجاهل {hidden_skipped} صف مخفي بفلتر الإكسيل)' if hidden_skipped > 0 else ''
+            flash(f'تم رفع وحفظ {success_count} أوردر بنجاح!{hidden_note} راجع الأوردرات في هذا الجدول ثم يمكنك تحديدها جميعاً والضغط على (طباعة البوالص).', 'success')
             return redirect(url_for('index', search=batch_id, tab='orders'))
             
         except Exception as e:

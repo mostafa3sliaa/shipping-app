@@ -2793,6 +2793,46 @@ def test_upload_english_headers_excel_sheet_exact_format(client):
         assert o3.shipping_fee == 80.0
 
 
+def test_upload_respects_excel_autofilter_hidden_rows(client):
+    """Uploading an .xlsx sheet with Excel AutoFilter hidden rows imports ONLY the visible rows."""
+    import io
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(['lady fashion', None, 81396, 'FullName', 'Phone', 'Address', 'Variant', 'Total Cost', 'Shipping Cost', 'City'])
+    # 4 visible rows + 3 hidden (filtered-out) rows
+    ws.append(['lady fashion', None, 1, 'ظاهر 1', 1011111111, 'عنوان 1', 'منتج 1', 500, 70, 'القاهرة'])
+    ws.append(['lady fashion', None, 2, 'مخفي 1', 1022222222, 'عنوان 2', 'منتج 2', 500, 80, 'اسوان'])
+    ws.row_dimensions[3].hidden = True
+    ws.append(['lady fashion', None, 3, 'ظاهر 2', 1033333333, 'عنوان 3', 'منتج 3', 600, 70, 'القاهرة'])
+    ws.append(['lady fashion', None, 4, 'مخفي 2', 1044444444, 'عنوان 4', 'منتج 4', 600, 80, 'المنيا'])
+    ws.row_dimensions[5].hidden = True
+    ws.append(['lady fashion', None, 5, 'ظاهر 3', 1055555555, 'عنوان 5', 'منتج 5', 450, 70, 'الجيزة'])
+    ws.append(['lady fashion', None, 6, 'مخفي 3', 1066666666, 'عنوان 6', 'منتج 6', 450, 80, 'سوهاج'])
+    ws.row_dimensions[7].hidden = True
+    ws.append(['lady fashion', None, 7, 'ظاهر 4', 1077777777, 'عنوان 7', 'منتج 7', 700, 70, 'القاهرة'])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    resp = client.post(
+        '/upload',
+        data={'company_name': 'شركة مفلترة', 'file': (buf, 'filtered.xlsx')},
+        content_type='multipart/form-data',
+        follow_redirects=True
+    )
+    assert resp.status_code == 200
+    assert 'تم تجاهل 3 صف مخفي بفلتر الإكسيل' in resp.get_data(as_text=True)
+
+    with app.app_context():
+        comp = Company.query.filter_by(name='شركة مفلترة').first()
+        names = [o.client_name for o in Order.query.filter_by(company_id=comp.id).order_by(Order.id.asc()).all()]
+        assert names == ['ظاهر 1', 'ظاهر 2', 'ظاهر 3', 'ظاهر 4']
+
+
+
 
 
 
