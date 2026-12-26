@@ -857,10 +857,6 @@
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="all_inclusive" id="st_all_inclusive" {% if 'all_inclusive' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
                                     <label class="form-check-label small user-select-none text-primary fw-bold" for="st_all_inclusive">-- كل الحالات بالكامل -- ({{ status_all_inclusive_count }})</label>
                                 </div>
-                                <div class="form-check py-1">
-                                    <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="none" id="st_none" {% if 'none' in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
-                                    <label class="form-check-label small user-select-none text-muted" for="st_none">-- بدون حالة -- ({{ status_none_count }})</label>
-                                </div>
                                 {% for s in filter_statuses %}
                                 <div class="form-check py-1">
                                     <input class="form-check-input filter-checkbox" type="checkbox" name="status" value="{{ s.name }}" id="st_{{ loop.index }}" {% if s.name in selected_statuses %}checked{% endif %} onchange="updateFilterDropdownText('status')">
