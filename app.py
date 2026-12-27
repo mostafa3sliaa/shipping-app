@@ -1632,7 +1632,7 @@ def upload_file():
                         temp_map['shipping'] = c_idx; found_keys += 1
                     elif temp_map['company'] == -1 and any(k in norm_val for k in ['شرك', 'صفح', 'بيدج', 'page', 'company', 'merchant', 'vendor', 'brand']):
                         temp_map['company'] = c_idx; found_keys += 1
-                    elif temp_map['content'] == -1 and any(k in norm_val for k in ['محتوى', 'منتج', 'الاوردر', 'تفاصيل', 'بيان', 'variant', 'product', 'item', 'content', 'description', 'sku']):
+                    elif temp_map['content'] == -1 and any(k in norm_val for k in ['محتوى', 'منتج', 'الاوردر', 'تفاصيل', 'بيان', 'مطلوب', 'variant', 'product', 'item', 'content', 'description', 'sku']):
                         temp_map['content'] = c_idx; found_keys += 1
                     else:
                         # COD priority: 0 is highest

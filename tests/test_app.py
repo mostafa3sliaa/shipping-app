@@ -2882,6 +2882,36 @@ def test_deleting_delivered_orders_does_not_deduct_from_treasury(client):
         assert archives[0].orders_count == 2
 
 
+def test_upload_arabic_matloub_column_maps_to_content(client):
+    """Uploading Arabic sheet with 'المطلوب' + 'الاجمالي' maps 'المطلوب' to order content and 'الاجمالي' to COD."""
+    import io
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(['الاسم', 'الرقم', 'العنوان', 'المطلوب', 'الاجمالي', 'الشحن'])
+    ws.append(['مهره راشد الحويطي', 1060058097, 'مدينه نصر', 'فيلو مقاس 1\nارنوبة مقاس 2', 720, 70])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    res = client.post(
+        '/upload',
+        data={'company_name': 'Royal Test', 'file': (buf, 'royal.xlsx')},
+        content_type='multipart/form-data',
+        follow_redirects=True
+    )
+    assert res.status_code == 200
+    with app.app_context():
+        comp = Company.query.filter_by(name='Royal Test').first()
+        o = Order.query.filter_by(company_id=comp.id).first()
+        assert o is not None
+        assert o.content == 'فيلو مقاس 1 | ارنوبة مقاس 2'
+        assert o.cod == 720.0
+        assert o.shipping_fee == 70.0
+
+
+
 
 
 
