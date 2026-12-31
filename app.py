@@ -823,7 +823,7 @@ def index():
     filter_date = selected_dates[0] if len(selected_dates) == 1 else (','.join(selected_dates) if selected_dates else '')
     filter_price = selected_prices[0] if len(selected_prices) == 1 else (','.join(selected_prices) if selected_prices else '')
     
-    req_tab = request.args.get('tab', 'dashboard')
+    req_tab = request.args.get('tab', 'orders')
     if (search_query or selected_companies or selected_statuses or selected_couriers or 
         selected_regions or selected_dates or selected_prices or filter_duplicates == '1' or filter_refused_shipping == '1' or filter_date_from or 
         filter_date_to or scanned_tracking):
@@ -1557,6 +1557,177 @@ def new_order():
     flash('تمت إضافة الأوردر اليدوي بنجاح!', 'success')
     return redirect(url_for('index', tab='orders'))
 
+SUPPORTED_SPREADSHEET_EXTS = (
+    '.xlsx', '.xlsm', '.xltx', '.xltm', '.xls', '.xlsb',
+    '.ods', '.csv', '.tsv', '.txt', '.xml', '.html', '.htm'
+)
+
+
+def _parse_html_table_bytes(raw_bytes):
+    from html.parser import HTMLParser
+
+    class _TableParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.rows = []
+            self._cur_row = None
+            self._cur_cell = None
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            if t == 'tr':
+                self._cur_row = []
+            elif t in ('td', 'th') and self._cur_row is not None:
+                self._cur_cell = []
+            elif t == 'br' and self._cur_cell is not None:
+                self._cur_cell.append('\n')
+
+        def handle_data(self, data):
+            if self._cur_cell is not None:
+                self._cur_cell.append(data)
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in ('td', 'th') and self._cur_cell is not None and self._cur_row is not None:
+                self._cur_row.append(''.join(self._cur_cell).strip())
+                self._cur_cell = None
+            elif t == 'tr' and self._cur_row is not None:
+                if any(c != '' for c in self._cur_row):
+                    self.rows.append(self._cur_row)
+                self._cur_row = None
+
+    text = None
+    for enc in ('utf-8-sig', 'utf-8', 'cp1256', 'utf-16', 'latin-1'):
+        try:
+            text = raw_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    parser = _TableParser()
+    parser.feed(text or '')
+    return pd.DataFrame(parser.rows)
+
+
+def _parse_spreadsheetml_xml_bytes(raw_bytes):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(raw_bytes)
+    rows = []
+    for elem in root.iter():
+        if elem.tag.split('}')[-1] == 'Row':
+            row_vals = []
+            for cell in elem:
+                if cell.tag.split('}')[-1] != 'Cell':
+                    continue
+                idx_attr = None
+                for k, v in cell.attrib.items():
+                    if k.split('}')[-1] == 'Index' and str(v).isdigit():
+                        idx_attr = int(v)
+                        break
+                if idx_attr is not None:
+                    while len(row_vals) < idx_attr - 1:
+                        row_vals.append('')
+                cell_text = ''
+                for child in cell:
+                    if child.tag.split('}')[-1] == 'Data':
+                        cell_text = (child.text or '').strip()
+                        break
+                row_vals.append(cell_text)
+            if any(str(v).strip() != '' for v in row_vals):
+                rows.append(row_vals)
+    return pd.DataFrame(rows)
+
+
+def _parse_delimited_text_bytes(raw_bytes):
+    import csv
+    import io
+
+    text = None
+    for enc in ('utf-8-sig', 'utf-8', 'cp1256', 'utf-16', 'latin-1'):
+        try:
+            text = raw_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    text = text or ''
+    sample = text[:4096]
+    delimiter = ','
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=',;\t|')
+        delimiter = dialect.delimiter
+    except Exception:
+        first_line = sample.splitlines()[0] if sample.splitlines() else ''
+        counts = {d: first_line.count(d) for d in (',', ';', '\t', '|')}
+        best_d = max(counts, key=counts.get)
+        if counts[best_d] > 0:
+            delimiter = best_d
+
+    rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    return pd.DataFrame(rows)
+
+
+def _read_uploaded_spreadsheet(raw_bytes, filename):
+    """
+    Universal spreadsheet reader supporting:
+    .xlsx, .xlsm, .xltx, .xltm (openpyxl, skips Excel AutoFilter hidden rows),
+    .xls (xlrd + HTML-table/SpreadsheetML fallback for store exports),
+    .xlsb (pyxlsb), .ods (odfpy), .csv/.tsv/.txt (UTF-8 & Windows-1256 Arabic),
+    .xml (SpreadsheetML), .html/.htm tables.
+    Returns (DataFrame, hidden_skipped_count).
+    """
+    fname = (filename or '').lower().strip()
+    head_bytes = raw_bytes[:512]
+    head_lower = head_bytes.lstrip().lower()
+    is_zip = raw_bytes[:4] == b'PK\x03\x04'
+    is_ole2 = raw_bytes[:4] == b'\xd0\xcf\x11\xe0'
+    hidden_skipped = 0
+
+    # 1. OpenXML Excel (.xlsx, .xlsm, .xltx, .xltm) — respects Excel AutoFilter hidden rows!
+    if fname.endswith(('.xlsx', '.xlsm', '.xltx', '.xltm')) or (is_zip and not fname.endswith(('.ods', '.xlsb'))):
+        from openpyxl import load_workbook
+        wb = load_workbook(BytesIO(raw_bytes), data_only=True)
+        ws = wb.active
+        visible_rows = []
+        for r_idx, row_vals in enumerate(ws.iter_rows(values_only=True), start=1):
+            dim = ws.row_dimensions.get(r_idx)
+            if dim is not None and dim.hidden:
+                hidden_skipped += 1
+                continue
+            visible_rows.append(list(row_vals))
+        return pd.DataFrame(visible_rows), hidden_skipped
+
+    # 2. Excel Binary (.xlsb)
+    if fname.endswith('.xlsb'):
+        return pd.read_excel(BytesIO(raw_bytes), header=None, engine='pyxlsb'), 0
+
+    # 3. OpenDocument Spreadsheet (.ods)
+    if fname.endswith('.ods'):
+        return pd.read_excel(BytesIO(raw_bytes), header=None, engine='odf'), 0
+
+    # 4. Legacy Excel (.xls): could be real binary OLE2, XML SpreadsheetML, HTML table disguised as .xls, or CSV
+    if fname.endswith('.xls'):
+        if is_ole2:
+            return pd.read_excel(BytesIO(raw_bytes), header=None, engine='xlrd'), 0
+        if head_lower.startswith(b'<?xml') or b'<workbook' in head_lower:
+            return _parse_spreadsheetml_xml_bytes(raw_bytes), 0
+        if b'<table' in head_lower or b'<html' in head_lower or b'<tr' in head_lower:
+            return _parse_html_table_bytes(raw_bytes), 0
+        try:
+            return pd.read_excel(BytesIO(raw_bytes), header=None, engine='xlrd'), 0
+        except Exception:
+            return _parse_delimited_text_bytes(raw_bytes), 0
+
+    # 5. XML SpreadsheetML (.xml) — check BEFORE HTML so <Table> inside XML isn't mistaken for HTML <table>
+    if fname.endswith('.xml') or head_lower.startswith(b'<?xml') or b'<workbook' in head_lower:
+        return _parse_spreadsheetml_xml_bytes(raw_bytes), 0
+
+    # 6. HTML tables (.html, .htm)
+    if fname.endswith(('.html', '.htm')) or b'<table' in head_lower or b'<html' in head_lower:
+        return _parse_html_table_bytes(raw_bytes), 0
+
+    # 7. Delimited text (.csv, .tsv, .txt)
+    return _parse_delimited_text_bytes(raw_bytes), 0
+
+
 @app.route('/upload', methods=['POST'])
 def upload_file():
     if 'file' not in request.files:
@@ -1566,30 +1737,15 @@ def upload_file():
     if file.filename == '':
         flash('لم يتم اختيار ملف', 'danger')
         return redirect(url_for('index'))
-    if file and (file.filename.endswith('.xlsx') or file.filename.endswith('.xls')):
+    if file and file.filename.lower().endswith(SUPPORTED_SPREADSHEET_EXTS):
         company_name_input = request.form.get('company_name', '').strip()
         if not company_name_input:
             flash('يجب كتابة اسم الشركة!', 'danger')
             return redirect(url_for('index'))
             
         try:
-            # Read directly from the file stream (works on serverless like Vercel)
-            # For .xlsx files, respect Excel AutoFilter / hidden rows so filtered sheets import ONLY visible rows!
-            hidden_skipped = 0
-            if file.filename.lower().endswith('.xlsx'):
-                from openpyxl import load_workbook
-                wb = load_workbook(file, data_only=True)
-                ws = wb.active
-                visible_rows = []
-                for r_idx, row_vals in enumerate(ws.iter_rows(values_only=True), start=1):
-                    dim = ws.row_dimensions.get(r_idx)
-                    if dim is not None and dim.hidden:
-                        hidden_skipped += 1
-                        continue
-                    visible_rows.append(list(row_vals))
-                df = pd.DataFrame(visible_rows)
-            else:
-                df = pd.read_excel(file, header=None)
+            raw_bytes = file.read()
+            df, hidden_skipped = _read_uploaded_spreadsheet(raw_bytes, file.filename)
             success_count = 0
             
             def normalize_arabic(text):
@@ -1745,7 +1901,7 @@ def upload_file():
             flash(f'حدث خطأ أثناء قراءة الملف: {str(e)}', 'danger')
             return redirect(url_for('index'))
     else:
-        flash('صيغة الملف غير مدعومة، يرجى رفع ملف Excel (.xlsx أو .xls)', 'danger')
+        flash('صيغة الملف غير مدعومة! الصيغ المدعومة: xlsx, xls, xlsm, xlsb, ods, csv, tsv, xml', 'danger')
         return redirect(url_for('index'))
 
 @app.route('/print/<batch_id>')
@@ -2388,7 +2544,7 @@ def reset_db():
     except Exception as e:
         db.session.rollback()
         flash('حدث خطأ أثناء تصفير قاعدة البيانات.', 'danger')
-    return redirect(url_for('index'))
+    return redirect(url_for('index', tab='dashboard'))
 
 
 @app.route('/company/new', methods=['POST'])
@@ -3197,7 +3353,7 @@ def treasury_deposit():
         db.session.rollback()
         flash('حدث خطأ أثناء تسجيل الإيداع.', 'danger')
         
-    return redirect(url_for('index'))
+    return redirect(url_for('index', tab='dashboard'))
 
 @app.route('/treasury/expense', methods=['POST'])
 @login_required
@@ -3223,7 +3379,7 @@ def treasury_expense():
         db.session.rollback()
         flash('حدث خطأ أثناء تسجيل المصروفات.', 'danger')
         
-    return redirect(url_for('index'))
+    return redirect(url_for('index', tab='dashboard'))
 
 @app.route('/treasury/withdraw_wallet', methods=['POST'])
 @login_required
@@ -3249,7 +3405,7 @@ def treasury_withdraw_wallet():
         db.session.rollback()
         flash('حدث خطأ أثناء تسجيل السحب من المحفظة.', 'danger')
         
-    return redirect(url_for('index'))
+    return redirect(url_for('index', tab='dashboard'))
 
 @app.route('/treasury/reset_profit', methods=['POST'])
 @login_required
@@ -3305,7 +3461,7 @@ def treasury_reset_profit():
         db.session.rollback()
         flash('حدث خطأ أثناء تصفير الأرباح.', 'danger')
         
-    return redirect(url_for('index'))
+    return redirect(url_for('index', tab='dashboard'))
 
 # --- Backwards Compatibility Routes for old URLs ---
 

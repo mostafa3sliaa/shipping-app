@@ -2911,6 +2911,77 @@ def test_upload_arabic_matloub_column_maps_to_content(client):
         assert o.shipping_fee == 70.0
 
 
+def test_default_home_opens_orders_tab_and_all_spreadsheet_formats_upload(client):
+    """Opening / lands directly on Orders tab, and /upload supports xlsx, xlsm, csv (UTF-8 & cp1256), tsv, ods, HTML-.xls, and XML."""
+    import io
+    from openpyxl import Workbook
+
+    # 1. Default route / opens on Orders tab
+    html_home = client.get('/').get_data(as_text=True)
+    orders_btn = html_home.split('id="orders-tab"')[0].split('<button')[-1]
+    dash_btn = html_home.split('id="dashboard-tab"')[0].split('<button')[-1]
+    assert 'active' in orders_btn
+    assert 'active' not in dash_btn
+
+    # Explicit ?tab=dashboard still opens Dashboard
+    html_dash = client.get('/?tab=dashboard').get_data(as_text=True)
+    dash_btn2 = html_dash.split('id="dashboard-tab"')[0].split('<button')[-1]
+    assert 'active' in dash_btn2
+
+    # 2. UTF-8 CSV upload
+    csv_utf8 = "الاسم,الرقم,العنوان,المطلوب,الاجمالي,الشحن\nاحمد علي,1012345678,المعادي,تيشيرت ابيض,450,70\n".encode('utf-8-sig')
+    r1 = client.post('/upload', data={'company_name': 'CSV Co', 'file': (io.BytesIO(csv_utf8), 'orders.csv')}, content_type='multipart/form-data', follow_redirects=True)
+    assert r1.status_code == 200
+
+    # 3. Windows-1256 Arabic semicolon CSV upload
+    csv_cp = "الاسم;الرقم;العنوان;المطلوب;الاجمالي;الشحن\nسارة حسن;1198765432;مدينة نصر;جاكيت اسود;620;70\n".encode('cp1256')
+    r2 = client.post('/upload', data={'company_name': 'CP1256 Co', 'file': (io.BytesIO(csv_cp), 'orders_ar.csv')}, content_type='multipart/form-data', follow_redirects=True)
+    assert r2.status_code == 200
+
+    # 4. HTML table disguised as .xls (very common store export)
+    html_xls = "<html><body><table><tr><th>FullName</th><th>Phone</th><th>Address</th><th>Variant</th><th>Total Cost</th><th>Shipping Cost</th></tr><tr><td>Omar Test</td><td>1223344556</td><td>Giza</td><td>Red XL</td><td>530</td><td>65</td></tr></table></body></html>".encode('utf-8')
+    r3 = client.post('/upload', data={'company_name': 'HTML XLS Co', 'file': (io.BytesIO(html_xls), 'export.xls')}, content_type='multipart/form-data', follow_redirects=True)
+    assert r3.status_code == 200
+
+    # 5. Excel XML SpreadsheetML (.xml)
+    xml_xls = """<?xml version="1.0" encoding="UTF-8"?>
+    <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+      <Worksheet ss:Name="Sheet1"><Table>
+        <Row><Cell><Data ss:Type="String">الاسم</Data></Cell><Cell><Data ss:Type="String">الرقم</Data></Cell><Cell><Data ss:Type="String">العنوان</Data></Cell><Cell><Data ss:Type="String">المنتج</Data></Cell><Cell><Data ss:Type="String">الاجمالي</Data></Cell><Cell><Data ss:Type="String">الشحن</Data></Cell></Row>
+        <Row><Cell><Data ss:Type="String">نور محمد</Data></Cell><Cell><Data ss:Type="String">1551234567</Data></Cell><Cell><Data ss:Type="String">شبرا</Data></Cell><Cell><Data ss:Type="String">فستان</Data></Cell><Cell><Data ss:Type="Number">800</Data></Cell><Cell><Data ss:Type="Number">70</Data></Cell></Row>
+      </Table></Worksheet>
+    </Workbook>""".encode('utf-8')
+    r4 = client.post('/upload', data={'company_name': 'XML Co', 'file': (io.BytesIO(xml_xls), 'sheet.xml')}, content_type='multipart/form-data', follow_redirects=True)
+    assert r4.status_code == 200
+
+    # 6. .xlsm (Excel macro-enabled workbook)
+    wb = Workbook()
+    ws = wb.active
+    ws.append(['الاسم', 'الرقم', 'العنوان', 'المطلوب', 'الاجمالي', 'الشحن'])
+    ws.append(['محمود سامي', 1001122334, 'اكتوبر', 'سلوبيت', 395, 70])
+    buf_xlsm = io.BytesIO()
+    wb.save(buf_xlsm)
+    buf_xlsm.seek(0)
+    r5 = client.post('/upload', data={'company_name': 'XLSM Co', 'file': (buf_xlsm, 'macro.xlsm')}, content_type='multipart/form-data', follow_redirects=True)
+    assert r5.status_code == 200
+
+    with app.app_context():
+        for cname, expected_phone, expected_cod in [
+            ('CSV Co', '01012345678', 450.0),
+            ('CP1256 Co', '01198765432', 620.0),
+            ('HTML XLS Co', '01223344556', 530.0),
+            ('XML Co', '01551234567', 800.0),
+            ('XLSM Co', '01001122334', 395.0),
+        ]:
+            comp = Company.query.filter_by(name=cname).first()
+            assert comp is not None, f"Company missing: {cname}"
+            o = Order.query.filter_by(company_id=comp.id).first()
+            assert o is not None, f"Order missing for {cname}"
+            assert o.phone == expected_phone
+            assert o.cod == expected_cod
+
+
+
 
 
 
