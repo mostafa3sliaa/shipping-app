@@ -622,7 +622,16 @@
                         </thead>
                         <tbody id="depositTableBody">
                             {% for tx in deposit_history %}
-                            <tr class="deposit-row" data-date="{{ tx.created_at.strftime('%Y-%m-%d') if tx.created_at else '' }}">
+                            {% set row_url = '' %}
+                            {% set entity_label = '' %}
+                            {% if tx.tx_type in ['صرف_لشركة', 'تحصيل_من_شركة'] and tx.entity_id %}
+                                {% set row_url = url_for('company_accounting', company_id=tx.entity_id) %}
+                                {% set entity_label = deposit_company_map.get(tx.entity_id, '') %}
+                            {% elif tx.tx_type == 'دفعة_مندوب' and tx.entity_id %}
+                                {% set row_url = url_for('courier_accounting', courier_id=tx.entity_id) %}
+                                {% set entity_label = deposit_courier_map.get(tx.entity_id, '') %}
+                            {% endif %}
+                            <tr class="deposit-row" data-date="{{ tx.created_at.strftime('%Y-%m-%d') if tx.created_at else '' }}" {% if row_url %}style="cursor: pointer;" onclick="window.location.href='{{ row_url }}'" title="اضغط لفتح حساب {{ entity_label or 'الشركة' }}"{% endif %}>
                                 <td><small class="text-muted">{{ tx.created_at.strftime('%Y-%m-%d %I:%M %p') }}</small></td>
                                 <td class="fw-bold {% if tx.amount < 0 %}text-danger{% else %}text-success{% endif %}">
                                     {{ "{:+,.2f}".format(tx.amount) }}
@@ -631,9 +640,19 @@
                                     <span class="badge bg-{{ 'danger' if tx.tx_type in ['مصروفات', 'سحب_محفظة', 'صرف_لشركة'] else 'dark' if tx.tx_type == 'تصفير_أرباح' else 'info' if tx.tx_type == 'تحصيل_من_شركة' else 'success' }}">
                                         {{ tx.tx_type|replace('_', ' ') }}
                                     </span>
+                                    {% if entity_label %}
+                                    <span class="badge bg-light text-dark border ms-1">
+                                        <i class="fa-solid fa-{{ 'building text-info' if tx.tx_type in ['صرف_لشركة', 'تحصيل_من_شركة'] else 'motorcycle text-warning' }} me-1"></i>{{ entity_label }}
+                                    </span>
+                                    {% endif %}
                                 </td>
                                 <td><span class="badge bg-{{ 'success' if tx.method == 'كاش' else 'primary' if tx.method == 'تحويل' else 'secondary' }}">{{ tx.method }}</span></td>
-                                <td>{{ tx.notes or '-' }}</td>
+                                <td>
+                                    {{ tx.notes or '-' }}
+                                    {% if row_url %}
+                                    <i class="fa-solid fa-arrow-up-left-from-circle text-primary small ms-1 opacity-75"></i>
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% else %}
                             <tr><td colspan="5" class="text-center text-muted py-3">لم يتم تسجيل أي حركات يدوية بعد</td></tr>

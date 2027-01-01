@@ -924,12 +924,21 @@ def index():
 
         deposit_dates = []
         seen_dep_dates = set()
+        dep_comp_ids = set()
+        dep_cour_ids = set()
         for tx in deposit_history:
             if tx.created_at:
                 d_str = tx.created_at.strftime('%Y-%m-%d')
                 if d_str not in seen_dep_dates:
                     seen_dep_dates.add(d_str)
                     deposit_dates.append(d_str)
+            if tx.entity_id:
+                if tx.tx_type in ('صرف_لشركة', 'تحصيل_من_شركة'):
+                    dep_comp_ids.add(tx.entity_id)
+                elif tx.tx_type == 'دفعة_مندوب':
+                    dep_cour_ids.add(tx.entity_id)
+        deposit_company_map = {c.id: c.name for c in Company.query.filter(Company.id.in_(dep_comp_ids)).all()} if dep_comp_ids else {}
+        deposit_courier_map = {c.id: c.name for c in Courier.query.filter(Courier.id.in_(dep_cour_ids)).all()} if dep_cour_ids else {}
     else:
         total_orders = 0
         total_goods = 0.0
@@ -957,6 +966,8 @@ def index():
         company_stats = []
         deposit_history = []
         deposit_dates = []
+        deposit_company_map = {}
+        deposit_courier_map = {}
         return_card_companies = []
 
     # Orders & Search & Filters
@@ -1279,6 +1290,8 @@ def index():
                            scanned_query=scanned_tracking,
                            deposit_history=deposit_history,
                            deposit_dates=deposit_dates,
+                           deposit_company_map=deposit_company_map,
+                           deposit_courier_map=deposit_courier_map,
                            duplicate_phones=duplicate_phones)
 
 def _extract_order_ids_from_request():
