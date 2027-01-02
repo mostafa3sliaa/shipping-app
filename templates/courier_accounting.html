@@ -695,8 +695,8 @@
                                                 <span class="fw-bold">إجمالي المبالغ المُحصلة:</span>
                                                 <span class="text-success fw-bold"><span id="totalCollected">0.00</span> ج.م</span>
                                             </div>
-                                            <div class="d-flex justify-content-between mb-2">
-                                                <span class="fw-bold">إجمالي عمولة المندوب:</span>
+                                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                                <span class="fw-bold">إجمالي عمولة المندوب <span class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle ms-1" style="font-size: 0.78rem;"><span id="feeOrdersCount">0</span> أوردر</span>:</span>
                                                 <span class="text-primary fw-bold">- <span id="totalFee">0.00</span> ج.م</span>
                                             </div>
                                             <hr>
@@ -1269,6 +1269,7 @@
         let totalCol = 0;
         let totalFee = 0;
         let count = 0;
+        let feeCount = 0;
 
         selects.forEach(select => {
             const id = select.id.split('_')[1];
@@ -1282,6 +1283,7 @@
                 totalCol += col;
                 totalFee += fee;
                 count += 1;
+                if (fee > 0) feeCount += 1;
                 if (subtotalEl) subtotalEl.innerText = (col - fee).toFixed(2);
             } else {
                 if (subtotalEl) subtotalEl.innerText = "0.00";
@@ -1291,6 +1293,7 @@
         const settledCountEl = document.getElementById('settledCount');
         const totalColEl = document.getElementById('totalCollected');
         const totalFeeEl = document.getElementById('totalFee');
+        const feeOrdersCountEl = document.getElementById('feeOrdersCount');
         const netCashEl = document.getElementById('netCash');
         const finalCashEl = document.getElementById('finalCash');
         const transfersInput = document.getElementById('transfersInput');
@@ -1298,6 +1301,7 @@
         if (settledCountEl) settledCountEl.innerText = count;
         if (totalColEl) totalColEl.innerText = totalCol.toFixed(2);
         if (totalFeeEl) totalFeeEl.innerText = totalFee.toFixed(2);
+        if (feeOrdersCountEl) feeOrdersCountEl.innerText = feeCount;
         
         const netCash = totalCol - totalFee;
         if (netCashEl) netCashEl.innerText = netCash.toFixed(2);
